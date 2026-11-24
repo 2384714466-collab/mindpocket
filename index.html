@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <title>MindPocket</title>
   <!-- 发版标识：每次更新 index.html 后 +1（版本自检脚本据此发现新版本并自动强刷，见文件末尾 versionGuard） -->
-  <meta name="mp-version" content="20261119.3" />
+  <meta name="mp-version" content="20261119.9" />
   <meta name="theme-color" content="#5b6cff" />
   <link rel="manifest" href="./manifest.webmanifest" />
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Ctext y='52' font-size='52'%3E%F0%9F%93%8B%3C/text%3E%3C/svg%3E" />
@@ -1381,7 +1381,6 @@ h4 { font-size: 14px; margin: 8px 0 5px; }
 .gantt-bar.done { background: #c2c8d6; }
 .gantt-pct { color: #fff; font-size: 10px; font-weight: 600; padding: 0 4px; }
 .gantt-bar.done .gantt-pct { color: #4a4f5e; }
-.gantt-none { position: absolute; top: 14px; left: 6px; font-size: 11px; color: var(--sub); }
 .gantt-empty { padding: 28px 12px; font-size: 14px; }
 /* ProjectSubTotals —— 子任务累计打卡/完成量行列表 */
 .pst-rows { margin-top: 8px; }
@@ -1671,6 +1670,9 @@ h4 { font-size: 14px; margin: 8px 0 5px; }
 .viz-dot { width: 10px; height: 10px; border-radius: var(--radius-sm); flex: 0 0 auto; }
 .viz-leg-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .viz-leg-pct { color: var(--sub); white-space: nowrap; }
+/* 项目 tab 完成量图例：右侧显示「n天-n页（自定单位）」，天数略突出以便扫读 */
+.pst .viz-leg-pct { color: var(--text); }
+.pst .viz-leg-days { color: var(--text); font-weight: 700; }
 .viz-leg-item.clickable { cursor: pointer; padding: 2px 4px; border-radius: var(--radius-sm); transition: background .15s; }
 .viz-leg-item.clickable:hover { background: #f5f6fc; }
 .viz-drill-icon { color: var(--primary); font-size: 14px; flex: 0 0 auto; }
@@ -2754,6 +2756,7 @@ h4 { font-size: 14px; margin: 8px 0 5px; }
     autoExtendOverdue(); // 过期任务自动延期（仅在开关开启时生效）
     autoArchiveExpiredCycles(); // 周期任务到期自动归档（母本归档，停止副本同步）
     autoArchiveCompletedCycles(); // 周期母本副本全完成批量校验（打开页面兜底，跨天场景补触发）
+    if (sweepTaskBoardRangeExit()) persist(); // 「进入任务表」结束日期已过 → 自动退出并清实例（启动兜底）
     // 懒结算：对历史日期进行习惯积分结算（幂等，不会重复扣/加）
     lazySettleHabits();
     // 迁移：二级/三级分类归属补全 parent_category（部分入口只存了 category_id、漏存 parent_category），
@@ -4814,6 +4817,8 @@ h4 { font-size: 14px; margin: 8px 0 5px; }
           touch(_ss); persist();
         } else {
           _ss.sub_done = true; _ss.done_at = Date.now(); _ss.status = '已完成'; _ss.isEmergency = false;
+          // 副本完成 → 母本标记完成：同步补齐时间跨度（开始=第一次填报日期，结束=完成当日；已填保留）
+          fillSubSpanOnDone(_ss);
           touch(_ss); persist();
         }
       }
@@ -5617,6 +5622,7 @@ h4 { font-size: 14px; margin: 8px 0 5px; }
     autoRollOverdueSpecified();      // 逾期「指定周/月」与单点/区间任务顺延 + 打「逾期未完成」标记
     autoExtendOverdue();             // 过期任务自动延期（开关开启时生效）
     autoArchiveCompletedCycles();    // 周期母本副本全完成批量校验（本就声明跨天补触发）
+    if (sweepTaskBoardRangeExit()) persist();   // 「进入任务表」结束日期已过 → 自动退出并清实例（跨天补触发）
     // 工作钟跨日（北京 6 点）：通知常驻视图把仍停在「旧工作日」的按日视图推进到新的一天。
     // 页面在后台时由 visibilitychange / focus 补触发，切回 App 即完成跳转。
     if (_prevDay && _prevDay !== today) {
@@ -5975,16 +5981,19 @@ h4 { font-size: 14px; margin: 8px 0 5px; }
   }
   function _archivedCountOnDateCore(date) {
     let n = 0;
+    // 「已放弃」条目：仍进入全局已归档仓库、仍按日期归属列出，但不计入日历点阵 / 年视图的完成统计数
+    // （放弃 ≠ 完成：日历格子下方数字与热力图只反映真正完成的归档量）
+    const isAbandoned = o => !!(o && (o.arch_kind === 'abandon' || o.status === '已放弃'));
     state.tasks.forEach(t => {
       // 周期 / 区间任务：每个「已打卡日」都计入日历点阵，而非仅末日（含未整体归档但已打卡的副本）
-      if (isArchiveRelevant(t) && archiveDatesOf(t).indexOf(date) >= 0) n++;
+      if (!isAbandoned(t) && isArchiveRelevant(t) && archiveDatesOf(t).indexOf(date) >= 0) n++;
       // 已归档 / 已打卡子任务（沿用父任务归档日）一并计入日历点阵
-      (t.sub_tasks || []).forEach(s => { if (isArchiveRelevant(s) && archiveDatesOf(s).indexOf(date) >= 0) n++; });
+      (t.sub_tasks || []).forEach(s => { if (!isAbandoned(s) && isArchiveRelevant(s) && archiveDatesOf(s).indexOf(date) >= 0) n++; });
     });
-    state.habits.forEach(h => { if (h.is_archived && archiveDateOf(h) === date) n++; });
+    state.habits.forEach(h => { if (h.is_archived && !isAbandoned(h) && archiveDateOf(h) === date) n++; });
     // 项目子任务：归属日 = 结束日期 sub_end（未填时首次归档自动补为归档当日），与仓库列表口径一致
     (state.project_subs || []).forEach(s => {
-      if (s.is_archived && !s.deleted_at && (s.sub_end || s.archived_at) === date) n++;
+      if (s.is_archived && !s.deleted_at && !isAbandoned(s) && (s.sub_end || s.archived_at) === date) n++;
     });
     state.projects.forEach(p => { if (p.status === 'archive' && !p.deleted_at && (p.archived_at || '') === date) n++; });
     // 模版归档流水：每完成归档一次计 1（与母本副本状态解耦，重置不清）
@@ -6912,6 +6921,8 @@ h4 { font-size: 14px; margin: 8px 0 5px; }
         .sort()[0] || '';
       s.sub_start = first || td;
     }
+    // 兜底：补出的开始日期晚于已填结束日期（如结束日已定为更早的历史日期）→ 收敛到结束日期，保持区间合法
+    if (s.sub_start && s.sub_end && s.sub_start > s.sub_end) s.sub_start = s.sub_end;
   }
   // 「进入任务表」取消勾选后清理该子任务的空打卡实例（内存修剪，由 updateSub 同一次 persist 落盘）。
   // 只删未打卡 / 无耗时 / 未计时 / 非模式②完成当日补登的空实例；已打卡 / 有耗时的历史留痕一律保留。
@@ -6932,13 +6943,20 @@ h4 { font-size: 14px; margin: 8px 0 5px; }
   function updateSub(sid, patch) {
     const s = state.project_subs.find(x => x.sid === sid);
     if (!s) return;
-    const _wasDone = isSubComplete(s);
+    const _wasDone = isSubDoneLike(s);   // 含「状态字段=已完成」：编辑弹窗改状态也会触发区间补齐
     const _wasInBoard = !!s.inTaskBoard;
+    const _hadExitTag = !!s.boardRangeExited;
     Object.assign(s, patch);
+    // 手动勾选「进入任务表」= 用户明确意图：清掉「范围到期自动退出」标记，之后改日期不再自动接管
+    if (patch && Object.prototype.hasOwnProperty.call(patch, 'inTaskBoard') && patch.inTaskBoard) s.boardRangeExited = false;
+    // 手动取消（且此前并非自动退出状态）同样视为明确意图：不再自动恢复
+    if (patch && Object.prototype.hasOwnProperty.call(patch, 'inTaskBoard') && !patch.inTaskBoard && !_hadExitTag) s.boardRangeExited = false;
     // 取消勾选「进入任务表」→ 立即清掉空打卡实例，避免任务表里残留（历史留痕保留）
     if (_wasInBoard && !s.inTaskBoard) pruneTaskBoardDisabled(sid);
+    // 日期范围改到过去（结束日期已过）→ 立即自动退出任务表并清实例；改回未来 → 自动恢复（均可逆）
+    sweepTaskBoardRangeExit();
     // 编辑保存把状态改为「已完成」（手动完成）时，同样补齐区间（与 toggleSubDone 同口径）
-    if (!_wasDone && isSubComplete(s)) fillSubSpanOnDone(s);
+    if (!_wasDone && isSubDoneLike(s)) fillSubSpanOnDone(s);
     touch(s);
     persist();
   }
@@ -7019,6 +7037,47 @@ h4 { font-size: 14px; margin: 8px 0 5px; }
       return true;
     });
     return tb.instances.length !== before;
+  }
+  // —— 「进入任务表」日期范围到期自动退出 ——
+  // 规则：结束日期已过（今天 > sub_end）→ 自动取消「进入任务表」勾选，并清空该子任务的任务表实例，
+  //       使其不再出现在任务表任何日期（含已打卡 / 有耗时的留痕实例；填报记录 project_records 不受影响，进度与耗时统计照常）。
+  // 不触发：
+  //   · 无结束日期 = 无限制，永不自动退出；
+  //   · 结束日当天仍在范围内（次日才退出）；
+  //   · 开始日期未到不退出 —— 保持勾选，到开始日按范围自动出现，避免破坏「提前排期」的预期。
+  // 触发时机：启动初始化、惰性日切（ensureDayRoll：跨天 / 回前台 / 每分钟轮询）、编辑保存（updateSub）。
+  // 本函数不落盘，由调用方决定是否 persist（日切 / 启动在外层统一落盘，编辑保存随 updateSub 一并写入）。
+  function sweepTaskBoardRangeExit() {
+    const today = todayStr();
+    let changed = false;
+    const drop = {};
+    (state.project_subs || []).forEach(s => {
+      if (!s || s.deleted_at) return;
+      // ① 范围到期 → 自动退出 + 清实例（仅处理当前仍在任务表的）
+      if (s.inTaskBoard && s.sub_end && today > s.sub_end) {
+        s.inTaskBoard = false;                  // 复选框自动取消
+        s.remindBoardPrev = false;              // 模式②撤销基线同步：不再回到「进入任务表」
+        s.boardRangeExited = true;              // 打标：因范围到期自动退出（日期改回未来可自动恢复）
+        drop[s.sid] = true;
+        touch(s);
+        changed = true;
+        return;
+      }
+      // ② 自动退出后把结束日期改回未来（或清空）→ 自动恢复「进入任务表」，改日期不再一退到底
+      if (!s.inTaskBoard && s.boardRangeExited && (!s.sub_end || today <= s.sub_end)) {
+        s.inTaskBoard = true;
+        s.boardRangeExited = false;
+        touch(s);
+        changed = true;
+      }
+    });
+    if (changed) {
+      const tb = state.taskBoard;
+      if (tb && Array.isArray(tb.instances)) {
+        tb.instances = tb.instances.filter(it => !(it && drop[it.sid]));
+      }
+    }
+    return changed;
   }
   // —— 子任务「是否提醒」副本：维持一张以 sub_start 为锚点的主任务副本 ——
   // 副本带 is_sub_remind_copy + source_sub_sid / source_pid 反向关联母本子任务；
@@ -7204,6 +7263,9 @@ h4 { font-size: 14px; margin: 8px 0 5px; }
       if (s.enableTotal && s.total > 0) s.finished = Number(s.total);
       if (!s.sub_done) { s.sub_done = true; s.done_at = Date.now(); }
       s.status = '已完成';
+      // 完成归档同样补齐时间跨度：开始日期未填 → 第一次填报日期（无填报则归档当日）；
+      // 结束日期未填 → 归档当日。与 toggleSubDone / 编辑保存口径一致（手动填过的日期一律保留）。
+      fillSubSpanOnDone(s);
     } else {
       // 已放弃：不动完成态与进度；工作流状态标记「已放弃」（自定义状态体系外的内置态）
       s.status = '已放弃';
@@ -9232,7 +9294,7 @@ h4 { font-size: 14px; margin: 8px 0 5px; }
     // 紧急任务
     isEmergency, isSubEmergency,
     remindMinutes, weekDateKey, emergencyKey, copyDateKey,
-    getTodayTasks, getInboxTasks, getArchivedTasks, getArchivedSubTasks, getTodaySubTasks, getBoardSubTasks, archiveDateOf, archiveDatesOf, archivedCountOnDate, plannedCountOnDate, buildArchBase, taskCopyVisibleOnDate, cycleArchivedToday, isOverdueTask, autoExtendOverdue, autoArchiveExpiredCycles, autoArchiveCompletedCycles, extendDeadline, setAutoExtend, specifiedWindowOf, extendSpecified, scheduleSpecifiedToDate, postponeSpecifiedWeek, scheduleTaskToDate, scheduleCollectionToDay, scheduleCollectionWeek, assignWeekByOffset, archiveTask, archiveTaskFull, undoArchive, hasOverdueCycle, ensureDayRoll,
+    getTodayTasks, getInboxTasks, getArchivedTasks, getArchivedSubTasks, getTodaySubTasks, getBoardSubTasks, archiveDateOf, archiveDatesOf, archivedCountOnDate, plannedCountOnDate, buildArchBase, taskCopyVisibleOnDate, cycleArchivedToday, isOverdueTask, autoExtendOverdue, autoArchiveExpiredCycles, autoArchiveCompletedCycles, extendDeadline, setAutoExtend, specifiedWindowOf, extendSpecified, scheduleSpecifiedToDate, postponeSpecifiedWeek, scheduleTaskToDate, scheduleCollectionToDay, scheduleCollectionWeek, assignWeekByOffset, archiveTask, archiveTaskFull, undoArchive, hasOverdueCycle, ensureDayRoll, sweepTaskBoardRangeExit,
     // 模版归档永久流水（每次「完成归档一次」追加一条，重置不清）
     ledgerAdd, ledgerRemove, ledgerList,
     markCopyDone, markCopyUndone, subCopyDone, subCopyUndone, copyDoneForWindow, cycleOccurrenceDates, cycleCountDates, cycleCountEndDate, cycleScheduleDates, syncCycleAnchor, copyShouldRender, undoCycleCheckIn, toggleOccurrence, allOccurrencesDone,
@@ -20214,6 +20276,12 @@ h4 { font-size: 14px; margin: 8px 0 5px; }
         this.subs.forEach(s => { if (s && s.sid) map[s.sid] = s.title || '未命名'; });
         return map;
       },
+      // 子任务单位（自定单位，如「页 / 章 / 节」）：图例里「n天-n页」用
+      subUnits() {
+        const map = {};
+        this.subs.forEach(s => { if (s && s.sid) map[s.title || '未命名'] = (s.unit || ''); });
+        return map;
+      },
       // 本项目子任务的填报记录（排除软删记录；沿用既有「未来日期不计」口径）
       scopedRecords() {
         const set = {};
@@ -20276,14 +20344,18 @@ h4 { font-size: 14px; margin: 8px 0 5px; }
         const win = this.vizWindow;
         const cell = {}; win.keys.forEach(k => { cell[k] = {}; });
         const subTotals = {};
+        // 每个子任务在窗口内的「完成天数」（有填报记录的自然日去重）——图例「n天-n页」用
+        const subDays = {};
         this.scopedRecords.forEach(r => {
           const d = r.recordDate || '';
           if (!d) return;
           const k = C.vizUtil.bucketKeyOf(d, win.dim);
           if (win.keys.indexOf(k) < 0) return;
+          const name = this.subNames[r.sid] || '已删除子任务';
+          subDays[name] = subDays[name] || {};
+          subDays[name][d] = true;
           const amt = Number(r.actualNum) || 0;
           if (amt <= 0) return;
-          const name = this.subNames[r.sid] || '已删除子任务';
           cell[k][name] = (cell[k][name] || 0) + amt;
           subTotals[name] = (subTotals[name] || 0) + amt;
         });
@@ -20299,7 +20371,11 @@ h4 { font-size: 14px; margin: 8px 0 5px; }
           segs.forEach(s => { s.segPx = total > 0 ? Math.round(s.amount / total * stackPx) : 0; });
           return { key: k, label: C.vizUtil.bucketLabel(win, k), total, stackPx, segs, days: dayMap[k] || 0 };
         });
-        return { maxTotal, palette: names.map(n => ({ name: n, color: this.subColor(n), total: subTotals[n] })), buckets };
+        return { maxTotal, palette: names.map(n => ({
+          name: n, color: this.subColor(n), total: subTotals[n],
+          days: Object.keys(subDays[n] || {}).length,
+          unit: this.subUnits[n] || '',
+        })), buckets };
       },
       hasCheckinAmountData() { return this.checkinAmountBuckets.buckets.some(b => b.total > 0); },
       totalAmount() { return this.checkinAmountBuckets.buckets.reduce((a, b) => a + b.total, 0); },
@@ -20377,10 +20453,11 @@ h4 { font-size: 14px; margin: 8px 0 5px; }
         </div>
         <p class="empty-tip" v-else>当前时段暂无完成量记录</p>
         <div class="viz-legend" v-if="checkinAmountBuckets.palette.length" style="margin-top:10px;">
-          <div class="viz-leg-item" v-for="p in checkinAmountBuckets.palette" :key="p.name">
+          <div class="viz-leg-item" v-for="p in checkinAmountBuckets.palette" :key="p.name"
+               :title="p.name + '：完成 ' + p.days + ' 天 · 共 ' + p.total + (p.unit || '')">
             <span class="viz-dot" :style="{background: p.color}"></span>
             <span class="viz-leg-name">{{ p.name }}</span>
-            <span class="viz-leg-pct">{{ p.total }}</span>
+            <span class="viz-leg-pct"><b class="viz-leg-days">{{ p.days }}天</b>-{{ p.total }}{{ p.unit }}</span>
           </div>
         </div>
       </div>
@@ -20438,13 +20515,14 @@ h4 { font-size: 14px; margin: 8px 0 5px; }
         return (this.dayDiff(rg.min, rg.max) + 1) * this.dayWidth;
       },
       // 每行条形的像素位置
+      // 暂未设置日期区间（缺开始或结束）的子任务不进入甘特图：不渲染占位行，只保留有时间区间的行
       positioned() {
         const rg = this.range; if (!rg) return [];
         const DW = this.dayWidth;
-        return this.rows.map(r => ({
+        return this.rows.filter(r => r.hasBar).map(r => ({
           ...r,
-          left: r.hasBar ? this.dayDiff(rg.min, r.start) * DW : 0,
-          width: r.hasBar ? (this.dayDiff(r.start, r.end) + 1) * DW : 0,
+          left: this.dayDiff(rg.min, r.start) * DW,
+          width: (this.dayDiff(r.start, r.end) + 1) * DW,
         }));
       },
       // 时间轴刻度（每 7 天一个）
@@ -20489,10 +20567,9 @@ h4 { font-size: 14px; margin: 8px 0 5px; }
             <div class="gantt-row" v-for="r in positioned" :key="r.sid">
               <div class="gantt-label" :class="{emg: r.emg}" :title="(r.emg ? '【紧急】' : '') + r.title"><span v-if="r.emg" class="gantt-emg">🚨</span>{{ r.title }}</div>
               <div class="gantt-track" :style="{width: trackWidth + 'px'}">
-                <div v-if="r.hasBar" class="gantt-bar" :class="{done: r.archived}" :style="{left: r.left + 'px', width: r.width + 'px'}" @click="$emit('open-sub', r.sid)">
+                <div class="gantt-bar" :class="{done: r.archived}" :style="{left: r.left + 'px', width: r.width + 'px'}" @click="$emit('open-sub', r.sid)">
                   <span v-if="r.pct !== null" class="gantt-pct">{{ r.pct }}%</span>
                 </div>
-                <span v-else class="gantt-none">无截止时间</span>
               </div>
             </div>
           </div>
@@ -24545,6 +24622,16 @@ h4 { font-size: 14px; margin: 8px 0 5px; }
       const tags = (t.tags || []).map(clean).filter(Boolean);
       if (!tags.length) return top ? [top] : [];
       return Array.from(new Set(tags.map(tg => (top && top !== tg ? top + '│' + tg : tg))));
+    }
+
+    // —— 项目子任务：不走任务分类体系，归类到「所属项目名」（替代原来的「无分类」）；
+    //    子任务自带的自由标签顺延为下一级，保持 项目名│标签 的层级风格 ——
+    if (t._type === 'project_sub' || (t.sid && t.pid && t._type === undefined && t.name === undefined)) {
+      const proj = (S.state.projects || []).find(p => p && p.pid === t.pid);
+      const pn = proj ? clean(proj.name || '') : '';
+      const own = (Array.isArray(t.tags) ? t.tags : []).map(clean).filter(Boolean);
+      const pchain = [pn].concat(own).filter(Boolean);
+      return pchain.length ? [Array.from(new Set(pchain)).join('│')] : [];
     }
 
     // —— 任务 / 习惯 / 子任务：分类链（一级→二级…）——
