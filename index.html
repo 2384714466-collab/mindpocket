@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <title>MindPocket</title>
   <!-- 发版标识：每次更新 index.html 后 +1（版本自检脚本据此发现新版本并自动强刷，见文件末尾 versionGuard） -->
-  <meta name="mp-version" content="20261128.2" />
+  <meta name="mp-version" content="20261202.1" />
   <meta name="theme-color" content="#5b6cff" />
   <link rel="manifest" href="./manifest.webmanifest" />
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Ctext y='52' font-size='52'%3E%F0%9F%93%8B%3C/text%3E%3C/svg%3E" />
@@ -6942,6 +6942,16 @@ body.mask-habit-edit .fab { display: none; }
     });
     return tb.instances.length !== before;
   }
+  // 撤销完成 / 改回未完成时：清理「完成回放」实例（doneReplay 且用户未操作过的）。
+  // 不清的话，母本已经回到未完成，历史日期却仍显示一条已完成记录，和编排表状态互相矛盾。
+  // 清理后这些日期会由 ensureTaskBoardInstances 重新生成普通（未勾选）打卡项。
+  function purgeDoneReplayInstances(sid) {
+    const tb = state.taskBoard;
+    if (!tb || !Array.isArray(tb.instances) || !sid) return false;
+    const before = tb.instances.length;
+    tb.instances = tb.instances.filter(it => !(it && it.sid === sid && it.doneReplay));
+    return tb.instances.length !== before;
+  }
   function updateSub(sid, patch) {
     const s = state.project_subs.find(x => x.sid === sid);
     if (!s) return;
@@ -6958,6 +6968,8 @@ body.mask-habit-edit .fab { display: none; }
     }
     // 编辑保存把状态改为「已完成」（手动完成）时，同样补齐区间（与 toggleSubDone 同口径）
     if (!_wasDone && isSubDoneLike(s)) fillSubSpanOnDone(s);
+    // 反过来：从完成改回未完成（状态改「进行中」/ 取消勾选完成）→ 清掉任务表的完成回放实例
+    if (_wasDone && !isSubDoneLike(s)) purgeDoneReplayInstances(sid);
     touch(s);
     persist();
   }
@@ -6979,8 +6991,9 @@ body.mask-habit-edit .fab { display: none; }
     persist();
   }
   // —— 任务表：子任务每日打卡实例 ——
-  // 生成某日实例（幂等）：仅对「进入任务表 + 未完成任务 + 未归档 + 未软删」的母本子任务，
-  // 在 (sid, date) 维度去重生成实例。母本完成/归档后即不满足过滤条件 → 不再生成新实例（历史实例保留）。
+  // 生成某日实例（幂等）：对「进入任务表 + 未软删」的母本子任务，在 (sid, date) 维度去重生成实例。
+  // 未完成 → 生成未勾选打卡项；已完成/已归档（非「已放弃」）→ 为过去的日期回放一条「已完成」记录，
+  // 保证完成后再回看排期区间时，任务表里能看到这段时间的完成情况（今天及未来不回放）。
   // 日期范围：只在 [sub_start, sub_end] 区间内生成，两端各自缺省即该侧无限制
   //   —— 只填开始 = 从开始日起每天生成；只填结束 = 到结束日为止；都不填 = 每天都进（等同无范围）。
   // 例外：「是否提醒 → 完成后自动进入任务表」（remindBoardAuto）的联动子任务放宽为不要求目标计划；
@@ -7002,8 +7015,30 @@ body.mask-habit-edit .fab { display: none; }
         if (s.sub_start && date < s.sub_start) return;          // 早于开始日不生成
         if (s.sub_end && date > s.sub_end) return;              // 晚于结束日不生成
       }
-      if (isSubComplete(s) || s.is_archived) return;         // 完成 / 归档的母本不再生成
       if (have[s.sid + '|' + date]) return;                   // 当日已生成则跳过
+      // 已完成 / 已归档的母本：不再按日排期，但历史日期要能回看「这段区间里的完成记录」。
+      // 此前这里直接 return（完成即停生成），用户完成后再翻回排期区间，任务表一条记录都没有 ——
+      // 看起来就像「勾了进入任务表却没生效」。现在只为过去的日子补一条「已完成」回放记录：
+      //   · 今天 / 未来不回放：今日待办不残留已完成项（展示层本就有此语义），也不占存储；
+      //   · 实例带 doneReplay 标记：用户在任务表上任何操作（勾选 / 计时 / 填报）都会把它转成真实实例，
+      //     撤销完成时只清理仍带标记的，改过的不动。
+      if (isSubComplete(s) || s.is_archived) {
+        // 「已放弃」归档不算完成：不伪造已完成记录（放弃的任务在任务表里保持真实未完成态）
+        if (s.arch_kind === 'abandon') return;
+        if (date >= todayStr()) return;
+        tb.instances.push({
+          iid: uid('tbi'), sid: s.sid, pid: s.pid, date: date,
+          title: s.title || '',
+          done: true, doneAt: s.done_at || s.archived_ms || Date.now(),
+          durationSec: 0, manualMin: null,
+          timing: false, timerStart: null,
+          createdAt: Date.now(),
+          autoRemind: false,
+          doneReplay: true,
+        });
+        added++;
+        return;
+      }
       tb.instances.push({
         iid: uid('tbi'), sid: s.sid, pid: s.pid, date: date,
         title: s.title || '',
@@ -7147,6 +7182,13 @@ body.mask-habit-edit .fab { display: none; }
     const it = (tb.instances || []).find(x => x.iid === iid);
     if (!it) return;
     Object.assign(it, patch);
+    // 用户只要动手（勾选 / 计时 / 填报）就不再是「完成回放」——撤销母本完成时不该把它一并收回
+    if (Object.prototype.hasOwnProperty.call(patch || {}, 'done')
+      || Object.prototype.hasOwnProperty.call(patch || {}, 'durationSec')
+      || Object.prototype.hasOwnProperty.call(patch || {}, 'manualMin')
+      || Object.prototype.hasOwnProperty.call(patch || {}, 'timing')) {
+      delete it.doneReplay;
+    }
     persist();
   }
   // 正计时停止：把 elapsedSec 累加进 durationSec（手动填报优先展示，不覆盖）
@@ -7212,6 +7254,7 @@ body.mask-habit-edit .fab { display: none; }
         s.finished = sum;
       }
       linkSubRemindArchive(sid, false);  // 母本撤销完成 → 提醒副本移出全局已归档库（双向联动）
+      purgeDoneReplayInstances(sid);      // 任务表里的「完成回放」一并收回，恢复成未勾选打卡项
     } else {
       if (s.enableTotal && s.total > 0) s.finished = Number(s.total);
       s.sub_done = true;
@@ -7270,6 +7313,8 @@ body.mask-habit-edit .fab { display: none; }
     s.finished = (s.arch_prev_finished != null) ? s.arch_prev_finished : s.finished;
     s.doneUndone = !!s.arch_prev_undone;   // 还原归档前的「显式撤销完成」标记（满格进度撤销归档后仍不灰置）
     delete s.arch_prev_done; delete s.arch_prev_status; delete s.arch_prev_finished; delete s.arch_prev_undone;
+    // 撤销归档后母本若已不再是完成态 → 收回任务表的「完成回放」，恢复成普通打卡项
+    if (!isSubComplete(s)) purgeDoneReplayInstances(sid);
     touch(s); persist();
   }
   // —— 子任务「是否提醒」副本：母本子任务（project_subs）↔ 副本（tasks: is_sub_remind_copy）双向互联 ——
@@ -12292,8 +12337,10 @@ body.mask-habit-edit .fab { display: none; }
       // 任务夹列表按【父任务】的分类分组展示，此前子任务改标签只写自身 category_id，
       // 父任务仍留在旧标签下 —— 观感即「标签改了但任务没有重新归属」（任务夹里任务还挂在原分类）。
       // 规则：
-      //   ① 只有子任务【修改前】分类与父任务当前分类属于同一归属链（同一分类，或一级↔二级互指）时才同步，
-      //      子任务本就独立打标签（与父任务不同链）则保持只改自身，不误伤父任务；
+      //   ① 只有子任务【修改前】分类与父任务当前分类属于同一归属链（同一分类，或一级↔二级互指）时才同步；
+      //      子任务本就独立打标签（与父任务不同链）则保持只改自身，不误伤父任务。
+      //      子任务原本【没有分类】（跟随父任务显示）时同样同步 —— 否则「父任务有分类、子任务空分类」
+      //      这一最常见的数据形态会被误判成「独立标签」，表现为改完一级标签母本仍留在原分类。
       //   ② 父任务本来就没有分类时同样同步（任务从未分类落到新标签）；
       //   ③ 清空标签 / 归入临时任务时不同步（避免把任务拖出原分类、或连带清空时间字段）。
       syncParentCategory(before) {
@@ -12309,8 +12356,8 @@ body.mask-habit-edit .fab { display: none; }
         if (newCat === (t.category_id || null) && newPcat === (t.parent_category || '')) return; // 已一致
         const subChain = [before.pcat, before.cat].filter(Boolean);
         const taskChain = [t.parent_category || '', t.category_id || null].filter(Boolean);
-        // ① 同链校验；② 父任务无分类时 taskChain 为空，直接放行
-        if (taskChain.length && !subChain.some(x => taskChain.indexOf(x) >= 0)) return;
+        // ① 同链校验（子任务无分类 = 跟随父任务，放行）；② 父任务无分类时 taskChain 为空，直接放行
+        if (subChain.length && taskChain.length && !subChain.some(x => taskChain.indexOf(x) >= 0)) return;
         const nc = S.findCategory(newCat);
         // 一并维护旧字段 category（名称），与分类删除迁移 / 搜索口径保持一致
         S.updateTask(this.taskId, { category_id: newCat, parent_category: newPcat, category: nc ? nc.name : '' });
@@ -20221,7 +20268,10 @@ body.mask-habit-edit .fab { display: none; }
    * 时区口径：本地时区（与 ProjVizPage 一致）。 */
   C.vizUtil = {
     PALETTE: ['#6a7bff', '#f59e0b', '#10b981', '#ec4899', '#8b5cf6', '#06b6d4', '#ef4444', '#84cc16'],
-    // 某日期所在自然周的周一（YYYY-MM-DD，本地时区）——月维度按「周次」分桶的 key
+    // 月维度按「自然周（周一起）」分桶：一周一根柱，与「一周一段时间」的直觉一致。
+    // 柱下标签写当月日号段（如 2026-11 → 1 / 2-8 / 9-15 / 16-22 / 23-29 / 30），
+    // 首尾段随当月首尾自动裁剪，不固定从 1-7 起：1 号不是周一时首段只有 1 号一天。
+    // 某日期所在自然周的周一（YYYY-MM-DD，本地时区）
     mondayOf(date) {
       const s = String(date || '');
       const y = Number(s.slice(0, 4)), m = Number(s.slice(5, 7)), d = Number(s.slice(8, 10));
@@ -20231,7 +20281,8 @@ body.mask-habit-edit .fab { display: none; }
       const pad = n => String(n).padStart(2, '0');
       return dt.getFullYear() + '-' + pad(dt.getMonth() + 1) + '-' + pad(dt.getDate());
     },
-    // 记录日期 → 分桶 key：年 / 全部 = 月级（'YYYY-MM'）；月 = 所在自然周的周一（跨月首周裁剪为当月 1 号，避免上月记录漏进本月窗口）；周 = 日级（'YYYY-MM-DD'）
+    // 记录日期 → 分桶 key：年 / 全部 = 月级（'YYYY-MM'）；月 = 所在自然周周一（跨月首周裁到当月 1 号，
+    // 否则上月记录会被算进本月窗口）；周 = 日级（'YYYY-MM-DD'）
     bucketKeyOf(date, dim) {
       if (dim === 'year' || dim === 'all') return (date || '').slice(0, 7);
       if (dim === 'month') {
@@ -20246,7 +20297,7 @@ body.mask-habit-edit .fab { display: none; }
       const k = this.bucketKeyOf(date, dim);
       return keys.indexOf(k) >= 0;
     },
-    // 时段窗口：全部=有记录的所有月份 ∪ 当月（按月聚合）；年=当年 12 个月；月=当月逐日；周=本周（周一起）7 天
+    // 时段窗口：全部=有记录的所有月份 ∪ 当月（按月聚合）；年=当年 12 个月；月=当月各自然周（标签按当月裁剪成日号段）；周=本周（周一起）7 天
     // offset 为正表示「更早」（0 = 当前时段）
     windowOf(records, dim, offset, util) {
       const pad = n => String(n).padStart(2, '0');
@@ -20268,13 +20319,14 @@ body.mask-habit-edit .fab { display: none; }
         const base = new Date(now.getFullYear(), now.getMonth() - off, 1);
         const y = base.getFullYear(), m = base.getMonth();
         const days = new Date(y, m + 1, 0).getDate();
-        // 月维度不再逐日：按自然周（周一起）分桶，跨月部分裁剪到本月
+        // 月维度不再逐日：按自然周（周一起）分桶，柱数 = 当月跨了几个自然周（首尾段被月边界裁剪）
         const keys = [];
         for (let i = 1; i <= days; i++) {
           const k = this.bucketKeyOf(y + '-' + pad(m + 1) + '-' + pad(i), 'month');
           if (keys.indexOf(k) < 0) keys.push(k);
         }
-        return { dim, label: y + '年' + pad(m + 1) + '月' + (off ? ' · ' + off + '个月前' : ''), title: '专注时长', keys };
+        // 带上 y / m（1 起）：bucketLabel 需要知道当月首尾，才能把跨月首尾段裁成「1」「30」这类号段
+        return { dim, y, m: m + 1, label: y + '年' + pad(m + 1) + '月' + (off ? ' · ' + off + '个月前' : ''), title: '专注时长', keys };
       }
       // 周：周一为起点
       const d0 = util.parseDate(todayStr);
@@ -20283,10 +20335,20 @@ body.mask-habit-edit .fab { display: none; }
       const keys = []; for (let i = 0; i < 7; i++) { const dd = new Date(mon); dd.setDate(mon.getDate() + i); keys.push(fmt(dd)); }
       return { dim, label: '本周' + (off ? ' · ' + off + '周前' : ''), title: '专注时长', keys };
     },
-    // 柱 x 轴标签：年/全部=「N月」（跨年用 YY.MM 避免歧义）；月=「第N周」；周=MM-DD
+    // 柱 x 轴标签：年/全部=「N月」（跨年用 YY.MM 避免歧义）；月=号段「起-止」（单日段只写日号）；周=MM-DD
     bucketLabel(win, k) {
       if (win.dim === 'year') return k.slice(5) + '月';
-      if (win.dim === 'month') return '第' + (win.keys.indexOf(k) + 1) + '周';
+      if (win.dim === 'month') {
+        // k = 该段首日（自然周周一，跨月首周为当月 1 号）；段尾 = 首日 + 剩余天数，不越过月末。
+        // 跨月首段只有几天（如 2026-11-01 是周日 → 就一段「1」），末尾不足一周则写「30」这类单号。
+        const y = win.y || Number(k.slice(0, 4)), m = win.m || Number(k.slice(5, 7));
+        const d = Number(k.slice(8, 10));
+        if (!y || !m || !d) return k.slice(5);
+        const last = new Date(y, m, 0).getDate();                     // 当月天数
+        const off = (new Date(y, m - 1, d).getDay() + 6) % 7;          // 该段首日距周一的天数（跨月首段 > 0）
+        const end = Math.min(d + 6 - off, last);
+        return d === end ? String(d) : (d + '-' + end);
+      }
       if (win.dim === 'all') {
         const crossYear = win.keys.some(x => x.slice(0, 4) !== win.keys[0].slice(0, 4));
         return crossYear ? (k.slice(2, 4) + '.' + k.slice(5)) : (k.slice(5) + '月');
@@ -20388,7 +20450,7 @@ body.mask-habit-edit .fab { display: none; }
         const wd = ['一', '二', '三', '四', '五', '六', '日'];
         return win.keys.map(k => {
           const days = Object.keys(map[k]).length;
-          // 周：按星期标注；月：按周次（第N周）；年/全部：按月份
+          // 周：按星期标注；月：按号段（2-8 / 9-15 …，首尾段由当月首尾裁剪）；年/全部：按月份
           const label = win.dim === 'week' ? (wd[C.vizUtil.weekdayIndex(this.$store.util, k)] || k.slice(8))
             : C.vizUtil.bucketLabel(win, k);
           return { key: k, label, days, pct: days > 0 ? 100 : 0 };
@@ -24841,7 +24903,7 @@ body.mask-habit-edit .fab { display: none; }
             return { key: k, label: k.slice(5) + '月', days, pct: max > 0 ? Math.round(days / max * 100) : 0 };
           });
         }
-        // 周：逐日按星期标注；月：按周次标注（第N周）
+        // 周：逐日按星期标注；月：按号段标注（2-8 / 9-15 …，首尾段由当月首尾裁剪）
         const wd = ['一', '二', '三', '四', '五', '六', '日'];
         return win.keys.map(k => {
           const days = Object.keys(map[k]).length;
@@ -24899,7 +24961,7 @@ body.mask-habit-edit .fab { display: none; }
           segs.sort((a, b) => b.amount - a.amount);
           const stackPx = maxTotal > 0 ? Math.round(total / maxTotal * CHART_H) : 0;
           segs.forEach(s => { s.segPx = total > 0 ? Math.round(s.amount / total * stackPx) : 0; });
-          // 标签与主柱状图共用 _bucketLabel（年/全部=N月·全部跨年带年份缩写；月=日期号；周=MM/DD）
+          // 标签与主柱状图共用 _bucketLabel（年/全部=N月·全部跨年带年份缩写；月=号段 起-止；周=MM/DD）
           const label = this._bucketLabel(win, k);
           return { key: k, label, total, stackPx, segs, days: dayMap[k] || 0 };
         });
@@ -24924,7 +24986,7 @@ body.mask-habit-edit .fab { display: none; }
       next() { if (this.vizDim === 'all') return; this.vizOffset = Math.max(0, this.vizOffset - 1); },
       // 「回到本周 / 本月 / 本年」：与习惯图 / 归档库 mc-now 同款一键跳回当前时段（仅偏离当前时段时显示）
       backNow() { this.vizOffset = 0; },
-      // 柱状图 x 轴标签（主图与完成量图共用）：年=「N月」；月=「第N周」；周=MM-DD；
+      // 柱状图 x 轴标签（主图与完成量图共用）：年=「N月」；月=号段「起-止」；周=MM-DD；
       // 全部=「N月」，但跨年时用「YY.MM」缩写避免不同年份同月份数字重复造成歧义
       _bucketLabel(win, k) { return C.vizUtil.bucketLabel(win, k); },
       back() { if (window.history.length > 1) history.back(); else location.hash = '#/projects'; },
