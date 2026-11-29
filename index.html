@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <title>MindPocket</title>
   <!-- 发版标识：每次更新 index.html 后 +1（版本自检脚本据此发现新版本并自动强刷，见文件末尾 versionGuard） -->
-  <meta name="mp-version" content="20261119.9" />
+  <meta name="mp-version" content="20261128.2" />
   <meta name="theme-color" content="#5b6cff" />
   <link rel="manifest" href="./manifest.webmanifest" />
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Ctext y='52' font-size='52'%3E%F0%9F%93%8B%3C/text%3E%3C/svg%3E" />
@@ -841,6 +841,11 @@ h4 { font-size: 14px; margin: 8px 0 5px; }
 .chart-head { display: flex; align-items: center; justify-content: center; gap: 10px; margin-bottom: 4px; }
 .nav-arrow { width: 30px; height: 30px; border-radius: var(--radius-round); border: 1px solid var(--line); background: #f0f1f6; color: var(--text); font-size: 18px; line-height: 1; display: flex; align-items: center; justify-content: center; cursor: pointer; }
 .nav-arrow:active { background: #e6e8f0; }
+/* 编辑习惯弹窗：月/年切换与「回到本月 / 回到本年」上下堆叠（与统计页 .mc-date 同思路） */
+.chart-mid { display: flex; flex-direction: column; align-items: center; gap: 4px; }
+/* 「回到本月 / 回到本年」：淡紫底胶囊，视觉与统计页 .mc-now、今日 tab「回到今天」一致 */
+.chart-now { padding: 3px 10px; background: #eef0ff; color: var(--primary); font-size: 12px; font-weight: 600; border: none; border-radius: var(--radius-sm); cursor: pointer; line-height: 1.2; }
+.chart-now:active { background: #e3e7ff; }
 .chart { margin-top: 12px; }
 .chart-title { font-size: 13px; font-weight: 600; margin-bottom: 8px; }
 .bars { display: flex; align-items: flex-end; gap: 6px; height: 120px; }
@@ -1090,6 +1095,11 @@ h4 { font-size: 14px; margin: 8px 0 5px; }
 }
 .fab:active { transform: scale(.92); }
 .fab.dragging { transition: none; box-shadow: 0 12px 28px rgba(123, 91, 255, .6); }
+/* 弹窗打开时收起悬浮 ＋：其 z-index 高于 .modal-mask，会压住弹窗右下角内容
+   （典型：编辑习惯弹窗柱状图最右侧「今天」列与「补卡」按钮被它遮住）。
+   :has 为增强（现代浏览器）；body.mask-habit-edit 为兼容兜底（由 HabitEditModal 挂载时写入）。 */
+body:has(.modal-mask) .fab,
+body.mask-habit-edit .fab { display: none; }
 /* 弹层外部透明遮罩：点击关闭（输入不丢） */
 .quick-mask { position: fixed; inset: 0; z-index: var(--z-quick-mask); background: transparent; }
 .quick-pop {
@@ -1670,9 +1680,9 @@ h4 { font-size: 14px; margin: 8px 0 5px; }
 .viz-dot { width: 10px; height: 10px; border-radius: var(--radius-sm); flex: 0 0 auto; }
 .viz-leg-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .viz-leg-pct { color: var(--sub); white-space: nowrap; }
-/* 项目 tab 完成量图例：右侧显示「n天-n页（自定单位）」，天数略突出以便扫读 */
-.pst .viz-leg-pct { color: var(--text); }
-.pst .viz-leg-days { color: var(--text); font-weight: 700; }
+/* 完成量图例：右侧显示「n天-n页（自定单位）」，天数略突出以便扫读（项目可视化页与子任务可视化共用） */
+.pst .viz-leg-pct, .projviz-page .viz-leg-pct { color: var(--text); }
+.pst .viz-leg-days, .projviz-page .viz-leg-days { color: var(--text); font-weight: 700; }
 .viz-leg-item.clickable { cursor: pointer; padding: 2px 4px; border-radius: var(--radius-sm); transition: background .15s; }
 .viz-leg-item.clickable:hover { background: #f5f6fc; }
 .viz-drill-icon { color: var(--primary); font-size: 14px; flex: 0 0 auto; }
@@ -1778,7 +1788,10 @@ h4 { font-size: 14px; margin: 8px 0 5px; }
 /* —— 积分明细分类展示 —— */
 .wp-detail-value.penalty { color: var(--no); font-weight: 700; }
 .wp-detail-section { margin-top: 14px; }
-.wp-detail-cat { font-size: 13px; font-weight: 700; color: var(--primary); padding: 6px 0; border-bottom: 1px solid var(--line); margin-bottom: 6px; }
+.wp-detail-cat { font-size: 13px; font-weight: 700; color: var(--primary); padding: 6px 0; border-bottom: 1px solid var(--line); margin-bottom: 6px; display: flex; align-items: baseline; justify-content: space-between; }
+.wp-detail-order { font-size: 11px; font-weight: 400; color: var(--sub); }
+.wp-detail-more { display: block; width: 100%; margin: 10px 0 2px; padding: 8px 0; border: 1px dashed var(--line); border-radius: var(--radius-sm); background: #fafbff; color: var(--primary); font-size: 12px; cursor: pointer; }
+.wp-detail-more:active { background: #f0f2fb; }
 .wp-detail-item { display: flex; align-items: center; gap: 8px; padding: 6px 4px; font-size: 13px; border-bottom: 1px dashed #f0f1f6; }
 .wp-detail-item:last-child { border-bottom: none; }
 .wp-detail-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -2122,17 +2135,6 @@ h4 { font-size: 14px; margin: 8px 0 5px; }
   .tb-focus-done:active { filter: brightness(.9); }
   .tb-focus-quit { display: block; width: 100%; margin-top: 12px; border: none; background: transparent; color: rgba(255,255,255,.5); font-size: 13px; padding: 10px 0; cursor: pointer; font-family: inherit; }
   .tb-focus-quit:active { color: rgba(255,255,255,.8); }
-  .tb-pie-toggle { width: 100%; margin-top: 16px; border: 1px dashed var(--line); background: #fff; color: var(--sub); border-radius: var(--radius-md); padding: 10px 12px; font-size: 13px; cursor: pointer; font-family: inherit; }
-  .tb-pie { margin-top: 10px; background: #fff; border: 1px solid var(--line); border-radius: var(--radius-md); padding: 14px; }
-  .tb-pie-title { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 600; color: var(--text); margin-bottom: 8px; }
-  .tb-svg .pie-sec { cursor: pointer; }
-  .tb-svg .pie-sec:hover { filter: brightness(1.1); }
-  .tb-leg.clickable { cursor: pointer; padding: 2px 4px; border-radius: var(--radius-sm); }
-  .tb-leg.clickable:hover { background: #f5f6fc; }
-  .tb-svg { width: 160px; height: 160px; display: block; margin: 0 auto; }
-  .tb-legend { display: flex; flex-wrap: wrap; gap: 8px 14px; justify-content: center; margin-top: 10px; }
-  .tb-leg { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; color: var(--sub); }
-  .tb-leg i { width: 10px; height: 10px; border-radius: 3px; display: inline-block; }
 </style>
 </head>
 <body>
@@ -2756,7 +2758,7 @@ h4 { font-size: 14px; margin: 8px 0 5px; }
     autoExtendOverdue(); // 过期任务自动延期（仅在开关开启时生效）
     autoArchiveExpiredCycles(); // 周期任务到期自动归档（母本归档，停止副本同步）
     autoArchiveCompletedCycles(); // 周期母本副本全完成批量校验（打开页面兜底，跨天场景补触发）
-    if (sweepTaskBoardRangeExit()) persist(); // 「进入任务表」结束日期已过 → 自动退出并清实例（启动兜底）
+    if (sweepTaskBoardRangeExit()) persist(); // 旧版「到期自动退出」数据回迁：恢复勾选（历史可回看）
     // 懒结算：对历史日期进行习惯积分结算（幂等，不会重复扣/加）
     lazySettleHabits();
     // 迁移：二级/三级分类归属补全 parent_category（部分入口只存了 category_id、漏存 parent_category），
@@ -5622,7 +5624,7 @@ h4 { font-size: 14px; margin: 8px 0 5px; }
     autoRollOverdueSpecified();      // 逾期「指定周/月」与单点/区间任务顺延 + 打「逾期未完成」标记
     autoExtendOverdue();             // 过期任务自动延期（开关开启时生效）
     autoArchiveCompletedCycles();    // 周期母本副本全完成批量校验（本就声明跨天补触发）
-    if (sweepTaskBoardRangeExit()) persist();   // 「进入任务表」结束日期已过 → 自动退出并清实例（跨天补触发）
+    if (sweepTaskBoardRangeExit()) persist();   // 旧版「到期自动退出」数据回迁：恢复勾选（跨天补触发，幂等）
     // 工作钟跨日（北京 6 点）：通知常驻视图把仍停在「旧工作日」的按日视图推进到新的一天。
     // 页面在后台时由 visibilitychange / focus 补触发，切回 App 即完成跳转。
     if (_prevDay && _prevDay !== today) {
@@ -6945,16 +6947,15 @@ h4 { font-size: 14px; margin: 8px 0 5px; }
     if (!s) return;
     const _wasDone = isSubDoneLike(s);   // 含「状态字段=已完成」：编辑弹窗改状态也会触发区间补齐
     const _wasInBoard = !!s.inTaskBoard;
-    const _hadExitTag = !!s.boardRangeExited;
     Object.assign(s, patch);
-    // 手动勾选「进入任务表」= 用户明确意图：清掉「范围到期自动退出」标记，之后改日期不再自动接管
-    if (patch && Object.prototype.hasOwnProperty.call(patch, 'inTaskBoard') && patch.inTaskBoard) s.boardRangeExited = false;
-    // 手动取消（且此前并非自动退出状态）同样视为明确意图：不再自动恢复
-    if (patch && Object.prototype.hasOwnProperty.call(patch, 'inTaskBoard') && !patch.inTaskBoard && !_hadExitTag) s.boardRangeExited = false;
+    // 手动勾选 / 取消「进入任务表」都视为用户明确意图：清掉旧版本「范围到期自动退出」的迁移标记
+    if (patch && Object.prototype.hasOwnProperty.call(patch, 'inTaskBoard')) s.boardRangeExited = false;
     // 取消勾选「进入任务表」→ 立即清掉空打卡实例，避免任务表里残留（历史留痕保留）
     if (_wasInBoard && !s.inTaskBoard) pruneTaskBoardDisabled(sid);
-    // 日期范围改到过去（结束日期已过）→ 立即自动退出任务表并清实例；改回未来 → 自动恢复（均可逆）
-    sweepTaskBoardRangeExit();
+    // 结束日期改到过去 → 今天及以后不再展示（历史日期实例保留，由范围收敛控制，不删任何留痕）
+    if (patch && (Object.prototype.hasOwnProperty.call(patch, 'sub_start') || Object.prototype.hasOwnProperty.call(patch, 'sub_end'))) {
+      pruneTaskBoardOutOfRange(sid, s.sub_start, s.sub_end);
+    }
     // 编辑保存把状态改为「已完成」（手动完成）时，同样补齐区间（与 toggleSubDone 同口径）
     if (!_wasDone && isSubDoneLike(s)) fillSubSpanOnDone(s);
     touch(s);
@@ -7038,45 +7039,24 @@ h4 { font-size: 14px; margin: 8px 0 5px; }
     });
     return tb.instances.length !== before;
   }
-  // —— 「进入任务表」日期范围到期自动退出 ——
-  // 规则：结束日期已过（今天 > sub_end）→ 自动取消「进入任务表」勾选，并清空该子任务的任务表实例，
-  //       使其不再出现在任务表任何日期（含已打卡 / 有耗时的留痕实例；填报记录 project_records 不受影响，进度与耗时统计照常）。
-  // 不触发：
-  //   · 无结束日期 = 无限制，永不自动退出；
-  //   · 结束日当天仍在范围内（次日才退出）；
-  //   · 开始日期未到不退出 —— 保持勾选，到开始日按范围自动出现，避免破坏「提前排期」的预期。
-  // 触发时机：启动初始化、惰性日切（ensureDayRoll：跨天 / 回前台 / 每分钟轮询）、编辑保存（updateSub）。
-  // 本函数不落盘，由调用方决定是否 persist（日切 / 启动在外层统一落盘，编辑保存随 updateSub 一并写入）。
+  // —— 「进入任务表」的日期范围语义：过期只停未来，历史照常保留 ——
+  // 前提：子任务已勾选「进入任务表」，任务表时间轴为「过去 → 今日」。
+  //   · 范围内（含开始日 / 结束日）：任务表当天生成并展示该子任务的打卡项；
+  //   · 结束日之后（今天 > sub_end）：今天及以后不再生成、不再展示；但结束日及之前的历史日期
+  //     实例与打卡记录原样保留，切回那一天仍能看到；
+  //   · 开始日之前（今天 < sub_start）：不生成、不展示；
+  //   · 未填的一侧不设限（[无-11.3] 从无限早到 11.3；[11.1-无] 从 11.1 一直到今日）。
+  // 到期不会自动取消勾选：勾选是用户的排期意图，到期只是「今天之后不再排」，把结束日期改回未来即恢复。
+  // 本函数只做一次旧数据回迁：早期版本到期会自动取消勾选并清空实例，这里把勾选恢复回来，让历史可回看。
   function sweepTaskBoardRangeExit() {
-    const today = todayStr();
     let changed = false;
-    const drop = {};
     (state.project_subs || []).forEach(s => {
-      if (!s || s.deleted_at) return;
-      // ① 范围到期 → 自动退出 + 清实例（仅处理当前仍在任务表的）
-      if (s.inTaskBoard && s.sub_end && today > s.sub_end) {
-        s.inTaskBoard = false;                  // 复选框自动取消
-        s.remindBoardPrev = false;              // 模式②撤销基线同步：不再回到「进入任务表」
-        s.boardRangeExited = true;              // 打标：因范围到期自动退出（日期改回未来可自动恢复）
-        drop[s.sid] = true;
-        touch(s);
-        changed = true;
-        return;
-      }
-      // ② 自动退出后把结束日期改回未来（或清空）→ 自动恢复「进入任务表」，改日期不再一退到底
-      if (!s.inTaskBoard && s.boardRangeExited && (!s.sub_end || today <= s.sub_end)) {
-        s.inTaskBoard = true;
-        s.boardRangeExited = false;
-        touch(s);
-        changed = true;
-      }
+      if (!s || s.deleted_at || !s.boardRangeExited) return;
+      s.boardRangeExited = false;
+      if (!s.inTaskBoard) s.inTaskBoard = true;   // 恢复被旧版本自动取消的勾选
+      touch(s);
+      changed = true;
     });
-    if (changed) {
-      const tb = state.taskBoard;
-      if (tb && Array.isArray(tb.instances)) {
-        tb.instances = tb.instances.filter(it => !(it && drop[it.sid]));
-      }
-    }
     return changed;
   }
   // —— 子任务「是否提醒」副本：维持一张以 sub_start 为锚点的主任务副本 ——
@@ -10883,6 +10863,8 @@ h4 { font-size: 14px; margin: 8px 0 5px; }
           ? { name: h.name, type: h.type, plan_time: h.plan_time || '' }
           : { name: '', type: this.defaultType, plan_time: '' },
         tab: 'month', year: new Date().getFullYear(), month: new Date().getMonth() + 1,
+        // 工作钟「当前工作日」（响应式）：跨北京 6 点由 mp:workday-roll 推进，驱动「今天」虚线柱与「回到本月/本年」
+        today: this.$store.util.todayStr(),
       };
     },
     computed: {
@@ -10913,6 +10895,20 @@ h4 { font-size: 14px; margin: 8px 0 5px; }
         }
         const monthTotal = byDay.reduce((a, b) => a + b, 0);
         return { name: h.name, mode: 'month', byDay, dim, monthTotal };
+      },
+      // 图表「当前日」列下标（0-based）：仅当浏览时段包含今天时返回对应列，否则 -1。
+      // 月视图定位到「日」、年视图定位到「月」；口径与统计页习惯图表完全一致（工作钟 today）。
+      chartTodayIndex() {
+        const p = (this.today || '').split('-');
+        const ty = +p[0], tm = +p[1], td = +p[2];
+        if (this.tab === 'year') return this.year === ty ? tm - 1 : -1;
+        return (this.year === ty && this.month === tm) ? td - 1 : -1;
+      },
+      // 「回到本月 / 回到本年」按钮：仅当浏览的不是当前月/年时显示（与统计页同口径）
+      showChartNow() {
+        const p = (this.today || '').split('-'), y = +p[0], m = +p[1];
+        if (this.tab === 'year') return this.year !== y;
+        return this.year !== y || this.month !== m;
       },
     },
     methods: {
@@ -10959,6 +10955,24 @@ h4 { font-size: 14px; margin: 8px 0 5px; }
         if (m < 1) { m = 12; y--; } else if (m > 12) { m = 1; y++; }
         this.year = y; this.month = m;
       },
+      // 「回到本月 / 回到本年」：与 ‹ › 方向导航互补，一键跳回当前月 / 当前年（口径同统计页习惯图表）
+      navChartToday() {
+        const p = (this.today || '').split('-'), y = +p[0], m = +p[1];
+        if (this.tab === 'year') { this.year = y; return; }
+        if (this.year === y && this.month === m) return;
+        this.year = y; this.month = m;
+      },
+    },
+    // 工作钟跨日（北京 6 点）推进：弹窗若停留跨日，虚线柱与「回到本月」显示随之刷新
+    mounted() {
+      this._onWorkdayRoll = (e) => { if (e && e.detail && e.detail.to) this.today = e.detail.to; };
+      window.addEventListener('mp:workday-roll', this._onWorkdayRoll);
+      // 弹窗期间收起悬浮 ＋（其层级高于遮罩，会压住柱图最右侧「今天」列与底部按钮）；:has 不支持时的兜底
+      document.body.classList.add('mask-habit-edit');
+    },
+    beforeUnmount() {
+      if (this._onWorkdayRoll) window.removeEventListener('mp:workday-roll', this._onWorkdayRoll);
+      document.body.classList.remove('mask-habit-edit');
     },
     watch: { '$store.state.revision'() { this.$forceUpdate(); } },
     template: `
@@ -10981,17 +10995,21 @@ h4 { font-size: 14px; margin: 8px 0 5px; }
             <div class="habit-arch-chart" v-if="isEdit && chartData">
               <div class="chart-head">
                 <button type="button" class="nav-arrow" @click="navChart(-1)" aria-label="上一周期">‹</button>
-                <div class="seg">
-                  <button type="button" :class="{on:tab==='month'}" @click="tab='month'">月</button>
-                  <button type="button" :class="{on:tab==='year'}" @click="tab='year'">年</button>
+                <div class="chart-mid">
+                  <div class="seg">
+                    <button type="button" :class="{on:tab==='month'}" @click="tab='month'">月</button>
+                    <button type="button" :class="{on:tab==='year'}" @click="tab='year'">年</button>
+                  </div>
+                  <!-- 浏览到非当前月/年时，一键回到本月 / 本年（与统计页习惯图表同款） -->
+                  <button type="button" class="chart-now" v-if="showChartNow" @click="navChartToday">{{ tab==='year' ? '回到本年' : '回到本月' }}</button>
                 </div>
                 <button type="button" class="nav-arrow" @click="navChart(1)" aria-label="下一周期">›</button>
               </div>
             <div class="chart">
               <template v-if="chartData.mode==='year'">
                 <div class="chart-title">{{ chartData.name }} — {{ year }} 年 共 {{ chartData.annual }} 次</div>
-                <div class="bars">
-                  <div class="bar" v-for="(v,i) in chartData.byMonth" :key="i" :style="{height:(v/maxMonth()*100)+'%'}" :title="(i+1)+'月 · '+v+' 次'">
+                <div class="bars bars-year">
+                  <div class="bar" v-for="(v,i) in chartData.byMonth" :key="i" :class="{ 'is-today': i === chartTodayIndex }" :style="{height:(v/maxMonth()*100)+'%'}" :title="(i+1)+'月 · '+v+' 次' + (i === chartTodayIndex ? ' · 本月' : '')">
                     <span class="bar-v">{{ v }}</span><span class="bar-m">{{ i+1 }}</span>
                   </div>
                 </div>
@@ -10999,7 +11017,7 @@ h4 { font-size: 14px; margin: 8px 0 5px; }
               <template v-else>
                 <div class="chart-title">{{ chartData.name }} — {{ year }}年{{ month }}月 共 {{ chartData.monthTotal }} 次</div>
                 <div class="bars dense">
-                  <div class="bar" v-for="(v,i) in chartData.byDay" :key="i" :style="{height:(v/maxDay()*100)+'%'}" :title="(i+1)+'日 · '+v+' 次'">
+                  <div class="bar" v-for="(v,i) in chartData.byDay" :key="i" :class="{ 'is-today': i === chartTodayIndex }" :style="{height:(v/maxDay()*100)+'%'}" :title="(i+1)+'日 · '+v+' 次' + (i === chartTodayIndex ? ' · 今天' : '')">
                     <span class="bar-v">{{ v }}</span><span class="bar-m" :class="{ 'axis-key': (i+1) % 5 === 1 || (i+1) === chartData.dim }">{{ i+1 }}</span>
                   </div>
                 </div>
@@ -12244,6 +12262,8 @@ h4 { font-size: 14px; margin: 8px 0 5px; }
         }
         // 周期规则校验（与 TaskFormCore / 主任务详情保存口径一致）：非法或失焦未校验时阻断保存
         if (this.$refs.tfc && this.$refs.tfc.validateCycleRule && !this.$refs.tfc.validateCycleRule()) return;
+        // 保存前快照子任务旧归属：标签改动后需据此判断是否把父任务一并迁移（见 syncParentCategory）
+        const before = this.subSnapshot();
         if (this.isNew) {
           this.$store.addSubTask(this.taskId, this.form.title.trim(), this.form.execute_date || null, this.extra());
         } else if (this.moveToParentTask()) {
@@ -12251,6 +12271,7 @@ h4 { font-size: 14px; margin: 8px 0 5px; }
           this.$store.moveSubTaskToParent(this.taskId, this.subId, this.form.level3Chain, this.extra());
         } else {
           this.$store.updateSubTask(this.taskId, this.subId, this.extra());
+          this.syncParentCategory(before);
         }
         // 保存后兜底：若编辑了 cycle_end_date 且此时全部日期已打卡完成 → 立即触发自动归档（先写快照保证可撤销恢复）
         const s = this.sub;
@@ -12259,6 +12280,40 @@ h4 { font-size: 14px; margin: 8px 0 5px; }
         }
         // 数据已落盘（persist → notifyChange 自增 revision），周/月看板副本池自动重算同步刷新
         this.$emit('close');
+      },
+      // 子任务保存前的归属快照（category_id / parent_category），仅编辑态返回
+      subSnapshot() {
+        if (!this.subId) return null;
+        const t = this.$store.findTask(this.taskId);
+        const s = t ? (t.sub_tasks || []).find(x => x._id === this.subId) : null;
+        return s ? { cat: s.category_id || null, pcat: s.parent_category || '' } : null;
+      },
+      // 子任务标签改动 → 任务（父任务）重新归属：
+      // 任务夹列表按【父任务】的分类分组展示，此前子任务改标签只写自身 category_id，
+      // 父任务仍留在旧标签下 —— 观感即「标签改了但任务没有重新归属」（任务夹里任务还挂在原分类）。
+      // 规则：
+      //   ① 只有子任务【修改前】分类与父任务当前分类属于同一归属链（同一分类，或一级↔二级互指）时才同步，
+      //      子任务本就独立打标签（与父任务不同链）则保持只改自身，不误伤父任务；
+      //   ② 父任务本来就没有分类时同样同步（任务从未分类落到新标签）；
+      //   ③ 清空标签 / 归入临时任务时不同步（避免把任务拖出原分类、或连带清空时间字段）。
+      syncParentCategory(before) {
+        if (!before) return;
+        const S = this.$store;
+        const newCat = this.form.category_id || null;
+        const newPcat = this.form.parent_category || '';
+        if (!newCat) return;                                     // ③ 清空标签
+        if (newCat === before.cat && newPcat === before.pcat) return;  // 归属未变
+        if (newCat === (S.getQuickViewCatId ? S.getQuickViewCatId() : '')) return;  // ③ 临时任务
+        const t = S.findTask(this.taskId);
+        if (!t) return;
+        if (newCat === (t.category_id || null) && newPcat === (t.parent_category || '')) return; // 已一致
+        const subChain = [before.pcat, before.cat].filter(Boolean);
+        const taskChain = [t.parent_category || '', t.category_id || null].filter(Boolean);
+        // ① 同链校验；② 父任务无分类时 taskChain 为空，直接放行
+        if (taskChain.length && !subChain.some(x => taskChain.indexOf(x) >= 0)) return;
+        const nc = S.findCategory(newCat);
+        // 一并维护旧字段 category（名称），与分类删除迁移 / 搜索口径保持一致
+        S.updateTask(this.taskId, { category_id: newCat, parent_category: newPcat, category: nc ? nc.name : '' });
       },
       // 是否需要更换父任务：标签解析出 ###（hasLevel3）且其父任务名与当前父任务标题不同。
       // 同名视为「未改父任务」，走普通更新，避免每次保存都重建父任务关系。
@@ -13938,6 +13993,7 @@ h4 { font-size: 14px; margin: 8px 0 5px; }
       showUndoModal: false, confirmUndoId: null, confirmUndoName: '', confirmUndoCost: 0, confirmUndoIsDebt: false,
       showDebtModal: false, debtWishId: null, debtWishName: '', debtPrice: 0, debtAmount: 0,
       toast: '', toastTimer: null, undoRecordId: null,
+      detailLimit: 80,
       _vizDim: 'week', histOffset: 0,
     }; },
     created() {
@@ -13964,41 +14020,27 @@ h4 { font-size: 14px; margin: 8px 0 5px; }
       debtCountThisMonth() { return this.$store.getWishDebtCountThisMonth(); },
       editWindowOpen() { return this.$store.wishEditWindowOpen(); },
       editExhausted() { return !this.editWindowOpen; },
-      detailGroups() {
-        const all = (this.$store.state.wish_records || []).slice().sort((a, b) => new Date(b.time) - new Date(a.time));
-        const groups = {
-          habit: { label: '习惯', icon: '🔄', records: [] },
-          cycle_task: { label: '周期任务', icon: '🔁', records: [] },
-          project_sub: { label: '项目-子任务填报', icon: '📝', records: [] },
-          project_report: { label: '项目-填报基础分', icon: '✅', records: [] },
-          project_finish: { label: '项目-完结加成', icon: '🏆', records: [] },
-          study_work: { label: '学习工作', icon: '📚', records: [] },
-          study_task: { label: '学习工作', icon: '📚', records: [] },  // 兼容旧 category
-          sub_task: { label: '子任务完成', icon: '📋', records: [] },
-          collection: { label: '收藏归档', icon: '📦', records: [] },
-          task_archive: { label: '任务归档', icon: '📥', records: [] },
-          habit_undo: { label: '习惯撤销', icon: '↩️', records: [] },
-          redeem_undo: { label: '撤销兑换', icon: '💸', records: [] },
-          delete_rollback: { label: '删除回滚', icon: '🗑️', records: [] },
-        };
-        all.forEach(r => {
-          // 已撤销 / 已扣回 / 删除回滚 / 撤销兑换 的明细不展示（余额均已回退或独立留痕，纯展示记录）
-          if (r.status === 'reversed') return;
-          if (r.category === 'habit_undo' || r.category === 'delete_rollback' || r.category === 'redeem_undo') return;
-          const cat = r.category;
-          if (cat && groups[cat]) { groups[cat].records.push(r); }
-          else if (r.recordType === 'redeem') {
-            if (!groups['_redeem']) groups['_redeem'] = { label: '愿望兑换', icon: '🌟', records: [] };
-            groups['_redeem'].records.push(r);
-          }
-          else if (r.recordType === 'debt') {
-            // 赊账欠条必须单独成组：此前无匹配分支会被静默丢弃，明细里看不到欠条
-            if (!groups['_debt']) groups['_debt'] = { label: '赊账欠条', icon: '🧾', records: [] };
-            groups['_debt'].records.push(r);
-          }
+      // 积分明细：不再按「习惯 / 任务 / 兑换」等来源分组，一律按时间由近及远平铺。
+      // 纳入范围与原分组口径保持一致（不新增/不丢条目），仅取消分组与每组 30 条截断。
+      detailRecords() {
+        const cats = ['habit', 'cycle_task', 'project_sub', 'project_report', 'project_finish',
+          'study_work', 'study_task', 'sub_task', 'collection', 'task_archive'];
+        const all = (this.$store.state.wish_records || []).filter(r => {
+          // 已撤销 / 习惯撤销 / 删除回滚 / 撤销兑换 的明细不展示（余额均已回退或独立留痕，纯展示记录）
+          if (r.status === 'reversed') return false;
+          if (r.category === 'habit_undo' || r.category === 'delete_rollback' || r.category === 'redeem_undo') return false;
+          if (r.category && cats.indexOf(r.category) >= 0) return true;
+          return r.recordType === 'redeem' || r.recordType === 'debt';
         });
-        return Object.values(groups).filter(g => g.records.length > 0);
+        // ISO 时间串可直接字典序比较；同一时刻（批量落账）按写入逆序兜底，保证顺序稳定
+        return all.sort((a, b) => {
+          const ta = a.time || '', tb = b.time || '';
+          if (ta !== tb) return ta < tb ? 1 : -1;
+          return String(b._id || '').localeCompare(String(a._id || ''));
+        });
       },
+      detailShown() { return this.detailRecords.slice(0, this.detailLimit); },
+      detailTotal() { return this.detailRecords.length; },
       redemptionRecords() {
         return (this.$store.state.wish_records || [])
           // 赊账欠条也计入兑换记录，使其在「兑换记录」区可见、可撤销
@@ -14188,7 +14230,7 @@ h4 { font-size: 14px; margin: 8px 0 5px; }
         if (id && this.pressLongFired && !this.swipeDragging && !this.swipeMoved) this.openEdit(id);
       },
       // 弹窗
-      openDetail() { this.showDetailModal = true; }, closeDetail() { this.showDetailModal = false; },
+      openDetail() { this.detailLimit = 80; this.showDetailModal = true; }, closeDetail() { this.showDetailModal = false; },
       openAdd() { this.addName = ''; this.addCost = ''; this.addCountType = 'one_time'; this.showAddModal = true; this.$nextTick(() => { if (this.$refs.addNameInp) this.$refs.addNameInp.focus(); }); }, // 默认聚焦第一个输入框（愿望名称）
       closeAdd() { this.showAddModal = false; },
       // 愿望「使用即兑换」：无需有效期，兑换立即生效
@@ -14318,12 +14360,12 @@ h4 { font-size: 14px; margin: 8px 0 5px; }
       <div class="wp-detail-row"><span class="wp-detail-label">累计惩罚</span><span class="wp-detail-value penalty">-{{ totalPenalty }}</span></div>
       <div class="wp-detail-row"><span class="wp-detail-label">累计兑换</span><span class="wp-detail-value spend">-{{ totalSpent }}</span></div>
       <div class="wp-detail-row" v-if="debtOwed > 0"><span class="wp-detail-label">累计欠款</span><span class="wp-detail-value debt">-{{ debtOwed }}</span></div>
-      <div class="wp-detail-section" v-for="g in detailGroups" :key="g.label">
-        <div class="wp-detail-cat">{{ g.icon }} {{ g.label }} ({{ g.records.length }})</div>
-        <div class="wp-detail-item" v-for="r in g.records.slice(0, 30)" :key="r._id">
+      <div class="wp-detail-section">
+        <div class="wp-detail-cat">全部记录 ({{ detailTotal }})<span class="wp-detail-order">由近及远</span></div>
+        <div class="wp-detail-item" v-for="r in detailShown" :key="r._id">
           <span class="wp-detail-name">{{ r.detail || r.wish_name }}<span class="wp-hist-tag debt" v-if="r.isDebt || r.recordType==='debt'" style="margin-left:6px;">赊账</span></span>
           <span class="wp-detail-pts" :class="{ earn: r.recordType==='earn' || (r.recordType==='undo' && r.undoNet<0), penalty: r.recordType==='penalty' || (r.recordType==='undo' && r.undoNet>0), spend: r.recordType==='redeem', debt: r.recordType==='debt' }">{{ (r.recordType==='earn' || (r.recordType==='undo' && r.undoNet<0))?'+':'-' }}{{ r.cost }}</span>
-          <span class="wp-detail-time">{{ r.time.slice(0, 10) }}</span>
+          <span class="wp-detail-time">{{ (r.time || '').slice(0, 10) }}</span>
           <span class="wp-detail-rev" v-if="r.status==='reversed'">{{ (r.isDebt || r.recordType==='debt') ? '已撤销，欠款已清除' : '已撤销，积分已返还' }}</span>
           <span class="wp-detail-rev" v-else-if="r.rolledBackBy">原条目已删除，积分已回滚</span>
           <span class="wp-detail-rev" v-if="r.isHabitUndo">{{ r.undoNet>0 ? '已扣回该次完成积分' : '已返还该次扣减积分' }}</span>
@@ -14332,6 +14374,9 @@ h4 { font-size: 14px; margin: 8px 0 5px; }
           <span class="wp-detail-rev debt-note" v-if="r.isDebt || r.recordType==='debt'">赊账（原价 {{ r.redeemCost }} × 1.5）</span>
           <span class="wp-detail-focus" v-if="r.focusMin>0">专注{{ r.focusMin }}分钟</span>
         </div>
+        <button type="button" class="wp-detail-more" v-if="detailTotal > detailLimit" @click="detailLimit += 80">
+          查看更早的记录（还有 {{ detailTotal - detailLimit }} 条）
+        </button>
       </div>
     </div>
   </div>
@@ -14526,10 +14571,12 @@ h4 { font-size: 14px; margin: 8px 0 5px; }
       };
       window.addEventListener('mp:workday-roll', this._onWorkdayRoll);
       // —— 原路返回恢复视图 ——
-      // 分两类，语义不同：
-      // ① 视图偏好（专注筛选开关 / 按日查看日期）：从任一非今日页面返回时都还原
-      //    （含「切主 Tab 再回来」），满足「切换视图为后天就仍然是后天」；
-      // ② 周月计划展开态：仅「从子页面返回」（带返回箭头的子任务/项目详情/可视化页）时原状还原，
+      // 分三类，语义不同：
+      // ① 专注筛选开关：从任一非今日页面返回时都还原（含「切主 Tab 再回来」）；
+      // ② 按日查看日期：只有「从子页面原路返回」（子任务 / 项目详情 / 可视化页）才还原；
+      //    主 Tab（项目 / 待归档 / 财务 / 职业 / 统计）切回今日一律回到今天，
+      //    避免在今日待办区翻到别的日期后，切个 Tab 回来还停在旧日期；
+      // ③ 周月计划展开态：仅「从子页面返回」时原状还原，
       //    主 Tab 之间切换视为重新进入，仍走默认展开规则（周日展开本周 / 月末展开本月等）。
       // 快照存 store 实例属性（组件销毁不丢、不落盘）；首次进入（无 _vc）走默认逻辑。
       const _vc = this.$store._todayViewCache;
@@ -14537,10 +14584,8 @@ h4 { font-size: 14px; margin: 8px 0 5px; }
       const _isSubPage = _prev.indexOf('/subtask/') === 0 || _prev.indexOf('/project/') === 0 || _prev === '/projviz';
       if (_vc && _prev && _prev !== '/today') {
         this.focusMode = !!_vc.focusMode;
-        this.selectedDate = _vc.selectedDate || this.$store.util.todayStr();
-      } else {
-        this.selectedDate = this.$store.util.todayStr();
       }
+      this.selectedDate = (_vc && _isSubPage && _vc.selectedDate) ? _vc.selectedDate : this.$store.util.todayStr();
       if (_vc && _isSubPage) {
         // 子页面返回：展开折叠原状还原
         this.planOpen = Object.assign({ week: false, month: false }, _vc.planOpen || {});
@@ -16170,7 +16215,8 @@ h4 { font-size: 14px; margin: 8px 0 5px; }
         // —— 标签 / 看板时间标签「➕」快捷建任务：预填的分类与时间 ——
         taskAddCat: '',        // 预填分类 _id（点标签头 ➕ 时设置）
         taskAddMonth: null,    // 预填月份 {y, m}（点月计划时间标签 ➕ 时设置）
-        taskAddDate: '',       // 预填单日期 YYYY-MM-DD（点周计划时间标签 ➕ 时设置，落入对应 ISO 周）
+        taskAddDate: '',       // 预填单日期 YYYY-MM-DD（需落到具体某天时设置，如列表日期入口）
+        taskAddWeek: null,     // 预填「指定周」偏移 0/1/2（点周计划时间标签 ➕ 时设置，不绑定具体日期）
         // —— 标签筛选（思维导图式展开/收起；默认收起，不持久化） ——
         catOpen: false,
         catExpand: {},   // 文件夹面板：一级分类 _id -> 是否展开
@@ -16322,7 +16368,7 @@ h4 { font-size: 14px; margin: 8px 0 5px; }
           const rs = ymd(r.start), re = ymd(r.end);
           const f = dd => (dd.getUTCMonth() + 1) + '/' + dd.getUTCDate();
           gs.push({
-            key, y: w.year, w: w.week,
+            key, y: w.year, w: w.week, off: i,
             ws: rs, we: re,
             label: f(r.start) + '-' + f(r.end) + '（' + (i === 0 ? '本周' : i === 1 ? '下周' : '下下周') + '）',
             tasks: this.boardTasks.filter(t => {
@@ -16610,24 +16656,26 @@ h4 { font-size: 14px; margin: 8px 0 5px; }
         if (this.modeFilter === 'all') return true;
         return this.$store.classifyMode(t) === this.modeFilter;
       },
-      openTaskAdd(preset) { this.taskAddCat = ''; this.taskAddMonth = null; this.taskAddDate = ''; this.taskAddPreset = preset || ''; this.showTaskAdd = true; },
+      openTaskAdd(preset) { this.taskAddCat = ''; this.taskAddMonth = null; this.taskAddDate = ''; this.taskAddWeek = null; this.taskAddPreset = preset || ''; this.showTaskAdd = true; },
       // 标签头 ➕：在该分类（一级/二级/三级）下直接新建任务，编辑页自动预填标签与所属文件夹
       addTaskUnderCat(catId, folder) {
         this.taskAddCat = catId || '';
-        this.taskAddMonth = null; this.taskAddDate = '';
+        this.taskAddMonth = null; this.taskAddDate = ''; this.taskAddWeek = null;
         this.taskAddPreset = folder || '';
         this.showTaskAdd = true;
       },
       // 周/月看板时间标签 ➕：在该时间窗口下新建任务，编辑页自动预填对应周/月
+      // 周分组：预填「指定周」口径（本周 / 下周 / 下下周），而不是把该周第一天当单日日期 ——
+      // 任务应落在整周计划里（可随周滚动、可跨周保留），而不是被钉死在周一那一天。
       addTaskForWindow(g) {
         this.taskAddCat = ''; this.taskAddPreset = '';
-        if (this.boardSub === 'month') { this.taskAddMonth = { y: g.y, m: g.m }; this.taskAddDate = ''; }
-        else { this.taskAddDate = g.ws; this.taskAddMonth = null; }
+        if (this.boardSub === 'month') { this.taskAddMonth = { y: g.y, m: g.m }; this.taskAddDate = ''; this.taskAddWeek = null; }
+        else { this.taskAddWeek = (g.off != null ? g.off : 0); this.taskAddMonth = null; this.taskAddDate = ''; }
         this.showTaskAdd = true;
       },
       onTaskAddClose() {
         this.showTaskAdd = false;
-        this.taskAddCat = ''; this.taskAddMonth = null; this.taskAddDate = ''; this.taskAddPreset = '';
+        this.taskAddCat = ''; this.taskAddMonth = null; this.taskAddDate = ''; this.taskAddWeek = null; this.taskAddPreset = '';
       },
       // 标签 ➕ 新增任务真正落库后：自动展开其归属标签（含整条祖先链），让用户立即看到刚添加的任务。
       // catId 为空 → 未分类，展开「未分类」区；否则自底向上逐层展开（顶层一级走 catExpand，二级/三级走 subExpand）。
@@ -17295,7 +17343,7 @@ h4 { font-size: 14px; margin: 8px 0 5px; }
       <SubTaskEditModal v-if="showSubEdit" :task-id="editSubPid" :sub-id="editSubSid" @close="showSubEdit=false" />
       <CategoryManageModal v-if="showCatManage" @close="showCatManage=false" />
       <CategoryEditModal v-if="catEditId" :cat-id="catEditId" :folder="folderView" @close="catEditId=null" />
-      <TaskAddModal v-if="showTaskAdd" :category-id="taskAddCat || (taskAddPreset ? '' : (activeCat !== '__all__' ? activeCat : ''))" :preset-mode="taskAddPreset" :folder-type="taskAddPreset" :default-date="taskAddDate" :default-month="taskAddMonth" @close="onTaskAddClose" @saved="onTaskAdded" />
+      <TaskAddModal v-if="showTaskAdd" :category-id="taskAddCat || (taskAddPreset ? '' : (activeCat !== '__all__' ? activeCat : ''))" :preset-mode="taskAddPreset" :folder-type="taskAddPreset" :default-date="taskAddDate" :default-month="taskAddMonth" :default-week="taskAddWeek" @close="onTaskAddClose" @saved="onTaskAdded" />
     </div>`,
   };
 
@@ -20173,8 +20221,26 @@ h4 { font-size: 14px; margin: 8px 0 5px; }
    * 时区口径：本地时区（与 ProjVizPage 一致）。 */
   C.vizUtil = {
     PALETTE: ['#6a7bff', '#f59e0b', '#10b981', '#ec4899', '#8b5cf6', '#06b6d4', '#ef4444', '#84cc16'],
-    // 记录日期 → 分桶 key：年 / 全部 = 月级（'YYYY-MM'）；周 / 月 = 日级（'YYYY-MM-DD'）
-    bucketKeyOf(date, dim) { return (dim === 'year' || dim === 'all') ? (date || '').slice(0, 7) : (date || ''); },
+    // 某日期所在自然周的周一（YYYY-MM-DD，本地时区）——月维度按「周次」分桶的 key
+    mondayOf(date) {
+      const s = String(date || '');
+      const y = Number(s.slice(0, 4)), m = Number(s.slice(5, 7)), d = Number(s.slice(8, 10));
+      if (!y || !m || !d) return s;
+      const dt = new Date(y, m - 1, d);
+      dt.setDate(dt.getDate() - ((dt.getDay() + 6) % 7));
+      const pad = n => String(n).padStart(2, '0');
+      return dt.getFullYear() + '-' + pad(dt.getMonth() + 1) + '-' + pad(dt.getDate());
+    },
+    // 记录日期 → 分桶 key：年 / 全部 = 月级（'YYYY-MM'）；月 = 所在自然周的周一（跨月首周裁剪为当月 1 号，避免上月记录漏进本月窗口）；周 = 日级（'YYYY-MM-DD'）
+    bucketKeyOf(date, dim) {
+      if (dim === 'year' || dim === 'all') return (date || '').slice(0, 7);
+      if (dim === 'month') {
+        const mon = this.mondayOf(date);
+        const first = (date || '').slice(0, 7) + '-01';
+        return mon < first ? first : mon;
+      }
+      return (date || '');
+    },
     // 某自然日是否落在窗口内（年/全部按月前缀匹配，周/月按日精确匹配）
     inWindow(keys, dim, date) {
       const k = this.bucketKeyOf(date, dim);
@@ -20202,7 +20268,12 @@ h4 { font-size: 14px; margin: 8px 0 5px; }
         const base = new Date(now.getFullYear(), now.getMonth() - off, 1);
         const y = base.getFullYear(), m = base.getMonth();
         const days = new Date(y, m + 1, 0).getDate();
-        const keys = []; for (let i = 1; i <= days; i++) keys.push(y + '-' + pad(m + 1) + '-' + pad(i));
+        // 月维度不再逐日：按自然周（周一起）分桶，跨月部分裁剪到本月
+        const keys = [];
+        for (let i = 1; i <= days; i++) {
+          const k = this.bucketKeyOf(y + '-' + pad(m + 1) + '-' + pad(i), 'month');
+          if (keys.indexOf(k) < 0) keys.push(k);
+        }
         return { dim, label: y + '年' + pad(m + 1) + '月' + (off ? ' · ' + off + '个月前' : ''), title: '专注时长', keys };
       }
       // 周：周一为起点
@@ -20212,15 +20283,15 @@ h4 { font-size: 14px; margin: 8px 0 5px; }
       const keys = []; for (let i = 0; i < 7; i++) { const dd = new Date(mon); dd.setDate(mon.getDate() + i); keys.push(fmt(dd)); }
       return { dim, label: '本周' + (off ? ' · ' + off + '周前' : ''), title: '专注时长', keys };
     },
-    // 柱 x 轴标签：年/全部=「N月」（跨年用 YY.MM 避免歧义）；月=日期号；周=MM/DD
+    // 柱 x 轴标签：年/全部=「N月」（跨年用 YY.MM 避免歧义）；月=「第N周」；周=MM-DD
     bucketLabel(win, k) {
       if (win.dim === 'year') return k.slice(5) + '月';
-      if (win.dim === 'month') return k.slice(8, 10);
+      if (win.dim === 'month') return '第' + (win.keys.indexOf(k) + 1) + '周';
       if (win.dim === 'all') {
         const crossYear = win.keys.some(x => x.slice(0, 4) !== win.keys[0].slice(0, 4));
         return crossYear ? (k.slice(2, 4) + '.' + k.slice(5)) : (k.slice(5) + '月');
       }
-      return k.slice(5) + '/' + k.slice(8);
+      return k.slice(5); // 周：MM-DD（原先拼成 MM-DD/DD 造成日期重复）
     },
     // 周一=0 … 周日=6
     weekdayIndex(util, k) { const d = util.parseDate(k); return (d.getDay() + 6) % 7; },
@@ -20317,14 +20388,15 @@ h4 { font-size: 14px; margin: 8px 0 5px; }
         const wd = ['一', '二', '三', '四', '五', '六', '日'];
         return win.keys.map(k => {
           const days = Object.keys(map[k]).length;
+          // 周：按星期标注；月：按周次（第N周）；年/全部：按月份
           const label = win.dim === 'week' ? (wd[C.vizUtil.weekdayIndex(this.$store.util, k)] || k.slice(8))
-            : (win.dim === 'month' ? k.slice(8, 10) : k.slice(5) + '月');
+            : C.vizUtil.bucketLabel(win, k);
           return { key: k, label, days, pct: days > 0 ? 100 : 0 };
         });
       },
+      // 窗口内打卡天数合计：各桶「有打卡的日期数」之和（周=逐日、月=各周、年=各月，桶间日期互斥）
       checkinTotal() {
-        if (this.vizDim === 'year' || this.vizDim === 'all') return this.checkinBuckets.reduce((a, b) => a + b.days, 0);
-        return this.checkinBuckets.filter(b => b.days > 0).length;
+        return this.checkinBuckets.reduce((a, b) => a + b.days, 0);
       },
       checkinDenominator() {
         const win = this.vizWindow;
@@ -24075,7 +24147,7 @@ h4 { font-size: 14px; margin: 8px 0 5px; }
    * TaskBoardPage —— 任务表（项目 Tab 内嵌页面）：子任务每日打卡看板
    * 子任务在「目标计划」配置中勾选「进入任务表」后，每日自动生成独立打卡实例；
    * 本页操作实例的当日完成状态与耗时；长按条目复用子任务编辑弹窗改底层配置（母本互通）；
-   * 支持日期切换回看历史 + 耗时分布饼图（默认折叠成按钮）；
+   * 支持日期切换回看历史；
    * 完成后置灰置底可撤销；母本完成/归档后停生成，历史实例完整留存。
    * ===================================================================== */
   C.TaskBoardPage = {
@@ -24090,10 +24162,6 @@ h4 { font-size: 14px; margin: 8px 0 5px; }
         activeTimer: null,         // { iid }
         editSid: '',               // 复用子任务编辑弹窗的 sid
         recordSid: '', recordIid: '', // 复用填报弹窗（完成量/耗时/备注）与其实例
-        pieOpen: false,            // 耗时分布可视化默认折叠成按钮
-        drillTag: '',              // 饼图钻取一级：标签（空=标签总览）
-        drillPid: '',              // 饼图钻取二级：项目（标签选定后可继续下钻到子任务）
-        pieColors: ['#6a7bff', '#1f9d57', '#e08e0b', '#d6448e', '#2b7de0', '#9b59b6', '#16a085', '#e74c3c'],
         lpIid: null, lpTimer: null, lpMoved: false, lpSuppress: false, lpX: 0, lpY: 0, // 长按编辑手势状态
       };
     },
@@ -24106,42 +24174,14 @@ h4 { font-size: 14px; margin: 8px 0 5px; }
         const d = this.items.filter(x => x.done);
         return nd.concat(d);
       },
-      // 耗时聚合三级钻取（口径对齐编排表可视化）：
-      // L1 按项目标签（无标签归「未标签」，多标签重复计入）/ L2 该标签下各项目 / L3 该项目内各子任务
-      pieRows() {
-        const map = {}; // key -> { label, value, tag?, pid?, sid? }
-        const put = (key, o) => { if (!map[key]) map[key] = o; else map[key].value += o.value; };
-        this.items.forEach(it => {
-          const min = it.manualMin != null ? Number(it.manualMin) : (this.elapsedSec(it) / 60);
-          if (min <= 0) return;
-          if (this.drillPid) {
-            if (it.pid !== this.drillPid) return;
-            put(it.sid, { label: this.displayTitle(it), value: min, sid: it.sid });
-          } else if (this.drillTag) {
-            const p = (this.$store.state.projects || []).find(x => x.pid === it.pid);
-            const tags = (p && p.tags && p.tags.length) ? p.tags : ['未标签'];
-            if (tags.indexOf(this.drillTag) < 0) return;
-            put(it.pid, { label: this.projectName(it.pid) || '未命名', value: min, pid: it.pid });
-          } else {
-            const p = (this.$store.state.projects || []).find(x => x.pid === it.pid);
-            const tags = (p && p.tags && p.tags.length) ? p.tags : ['未标签'];
-            tags.forEach(t => put('t:' + t, { label: t, value: min, tag: t }));
-          }
-        });
-        return Object.keys(map).map(k => map[k])
-          .sort((a, b) => b.value - a.value)
-          .map((r, i) => ({ label: r.label, tag: r.tag || '', pid: r.pid || '', sid: r.sid || '', value: Math.round(r.value), color: this.pieColors[i % this.pieColors.length] }));
-      },
-      drillName() { return this.drillPid ? (this.projectName(this.drillPid) || '项目') : ''; },
-      pieTitle() {
-        if (this.drillPid) return '「' + this.drillName + '」子任务耗时';
-        if (this.drillTag) return '标签「' + this.drillTag + '」下各项目耗时';
-        return '耗时分布（按标签）';
-      },
-      // 折叠按钮上的层级提示（标签名 / 项目名）
-      drillLabel() { return this.drillPid ? this.drillName : (this.drillTag || ''); },
-      totalMin() { return this.pieRows.reduce((s, r) => s + r.value, 0); },
       doneCount() { return this.items.filter(x => x.done).length; },
+      // 当日总耗时（分钟）：手动填报优先，否则取计时累计（仅统计正数）
+      totalMin() {
+        return Math.round(this.items.reduce((s, it) => {
+          const min = it.manualMin != null ? Number(it.manualMin) : (this.elapsedSec(it) / 60);
+          return s + (min > 0 ? min : 0);
+        }, 0));
+      },
       // 全屏专注计时：正在计时的实例（timing 持久化，刷新后仍恢复专注态）
       focusItem() {
         if (!this.activeTimer) return null;
@@ -24188,7 +24228,6 @@ h4 { font-size: 14px; margin: 8px 0 5px; }
         this.stopActiveIfAny(); // 切日期打断专注：先停表累计，避免计时态悬空在旧日期实例上
         this.$store.ensureTaskBoardInstances(this.selectedDate);
         this.items = this.$store.getTaskBoardInstances(this.selectedDate).map(x => Object.assign({}, x));
-        this.drillTag = ''; this.drillPid = ''; // 换日期回到标签总览层
         // 恢复计时态（timing 持久化，刷新页面后专注全屏与计时继续）
         const t = this.items.find(x => x.timing);
         this.activeTimer = t ? { iid: t.iid } : null;
@@ -24208,24 +24247,6 @@ h4 { font-size: 14px; margin: 8px 0 5px; }
       },
       // 页内编辑弹窗关闭：清空 sid 并立即同步（改日期 / 改范围 / 改完成态都即时反映到看板）
       closeEdit() { this.editSid = ''; this.syncItems(); },
-      // —— 饼图三级钻取：标签 → 项目 → 子任务 ——
-      drillPie(row) {
-        if (!row) return;
-        if (this.drillPid) return;      // L3（子任务层）不可再钻
-        if (this.drillTag) {            // L2：项目 → 子任务
-          if (row.pid) this.drillPid = row.pid;
-        } else if (row.tag) {           // L1：标签 → 项目
-          this.drillTag = row.tag;
-        }
-      },
-      drillBack() {
-        if (this.drillPid) this.drillPid = '';   // L3 → L2
-        else if (this.drillTag) this.drillTag = ''; // L2 → L1
-      },
-      togglePie() {
-        this.pieOpen = !this.pieOpen;
-        if (!this.pieOpen) { this.drillTag = ''; this.drillPid = ''; } // 收起时回到标签总览层
-      },
       goDate(d) {
         const U = this.$store.util;
         const dt = U.parseDate(this.selectedDate) || new Date();
@@ -24247,7 +24268,7 @@ h4 { font-size: 14px; margin: 8px 0 5px; }
       elapsedSec(it) {
         return (it.durationSec || 0) + (it.timing ? Math.max(0, Math.round((this.now - (it.timerStart || this.now)) / 1000)) : 0);
       },
-      // 耗时展示统一 h min 口径（与耗时分布饼图 fmtSpent 一致）：
+      // 耗时展示统一 h min 口径（与全局 fmtSpent 一致）：
       // 手动填报 → 「手动 X h X min」；计时累计 → 分钟级 fmtSpent（秒仅在不足 1 分钟时显示，秒级精度由专注全屏页时钟承担）
       durationText(it) {
         if (it.manualMin != null) return '手动 ' + this.$store.fmtSpent(it.manualMin);
@@ -24387,19 +24408,6 @@ h4 { font-size: 14px; margin: 8px 0 5px; }
         if (this.lpSuppress) { e.stopPropagation(); e.preventDefault(); }
       },
       onTitleClick(it) { if (!this.lpMoved && !this.lpSuppress) this.openRecord(it); },
-      pieCum(rows, i) {
-        if (i < 0) return 0;
-        const total = rows.reduce((s, r) => s + r.value, 0) || 1;
-        let s = 0; for (let k = 0; k <= i; k++) s += rows[k].value;
-        return 360 * s / total;
-      },
-      piePath(cx, cy, r, a0, a1) {
-        const p0 = (a0 - 90) * Math.PI / 180, p1 = (a1 - 90) * Math.PI / 180;
-        const x0 = cx + r * Math.cos(p0), y0 = cy + r * Math.sin(p0);
-        const x1 = cx + r * Math.cos(p1), y1 = cy + r * Math.sin(p1);
-        const large = (a1 - a0) > 180 ? 1 : 0;
-        return 'M ' + cx + ' ' + cy + ' L ' + x0 + ' ' + y0 + ' A ' + r + ' ' + r + ' 0 ' + large + ' 1 ' + x1 + ' ' + y1 + ' Z';
-      },
     },
     template: `
     <div class="tb-wrap">
@@ -24437,26 +24445,6 @@ h4 { font-size: 14px; margin: 8px 0 5px; }
         </div>
       </div>
       <p v-else class="empty-tip">「{{ selectedDate }}」还没有任务表打卡项。<br/>在「编排表」里给子任务开启「目标计划」并勾选「进入任务表」，会在开始～结束日期范围内每天自动生成打卡实例（日期留空即不限）。</p>
-
-      <!-- 耗时分布可视化：默认折叠成按钮；三级钻取 标签 → 项目 → 子任务（点扇区/图例下钻） -->
-      <button class="tb-pie-toggle" v-if="pieRows.length" @click="togglePie">
-        📊 耗时分布{{ drillLabel ? ' · ' + drillLabel : '' }}（{{ pieRows.length }} 项 · 共 {{ $store.fmtSpent(totalMin) }}）{{ pieOpen ? ' ▲ 收起' : ' ▼ 展开' }}
-      </button>
-      <div class="tb-pie" v-if="pieOpen && pieRows.length">
-        <div class="tb-pie-title">
-          {{ pieTitle }}
-          <button v-if="drillTag" class="viz-drill-back" @click="drillBack">{{ drillPid ? '← 返回项目层' : '← 返回标签总览' }}</button>
-        </div>
-        <svg viewBox="0 0 200 200" class="tb-svg">
-          <circle v-if="pieRows.length===1" cx="100" cy="100" r="80" :fill="pieRows[0].color" :class="{'pie-sec': !drillPid}" @click="drillPie(pieRows[0])" />
-          <g v-else transform="translate(100,100)">
-            <path v-for="(r,i) in pieRows" :key="i" :d="piePath(0,0,80, pieCum(pieRows,i-1), pieCum(pieRows,i-1)+360*r.value/totalMin)" :fill="r.color" :class="{'pie-sec': !drillPid}" @click="drillPie(r)" />
-          </g>
-        </svg>
-        <div class="tb-legend">
-          <span v-for="r in pieRows" :key="drillPid ? ('s'+r.sid) : (drillTag ? ('p'+r.pid) : ('t'+r.tag))" class="tb-leg" :class="{clickable: !drillPid}" @click="drillPie(r)"><i :style="{background:r.color}"></i>{{ r.label }} · {{ $store.fmtSpent(r.value) }}</span>
-        </div>
-      </div>
 
       <!-- 填报弹窗：复用编排表原弹窗（完成量/耗时/备注直接写母本，关闭时差值同步实例耗时）；
            日期默认跟随看板选中日期——补卡往日历时默认落该日，不再错记成今天 -->
@@ -24772,7 +24760,9 @@ h4 { font-size: 14px; margin: 8px 0 5px; }
       barBuckets() {
         const win = this.vizWindow; const map = {}; win.keys.forEach(k => map[k] = 0);
         this.scopedRecords.forEach(r => {
-          const k = (win.dim === 'year' || win.dim === 'all') ? (r.recordDate || '').slice(0, 7) : (r.recordDate || '');
+          const d = r.recordDate || '';
+          if (!d) return;
+          const k = C.vizUtil.bucketKeyOf(d, win.dim);
           if (win.keys.indexOf(k) < 0) return;
           map[k] += Number(r.spentMin) || 0;
         });
@@ -24816,7 +24806,9 @@ h4 { font-size: 14px; margin: 8px 0 5px; }
       pieData() {
         const win = this.vizWindow; const map = {}, pidOf = {};
         this.scopedRecords.forEach(r => {
-          const k = (win.dim === 'year' || win.dim === 'all') ? (r.recordDate || '').slice(0, 7) : (r.recordDate || '');
+          const d = r.recordDate || '';
+          if (!d) return;
+          const k = C.vizUtil.bucketKeyOf(d, win.dim);
           if (win.keys.indexOf(k) < 0) return;
           const name = this.groupOf(r);
           if (this.drillPid) { /* 二级：子任务 */ } else if (this.subProjPid[r.sid]) pidOf[name] = this.subProjPid[r.sid];
@@ -24837,7 +24829,7 @@ h4 { font-size: 14px; margin: 8px 0 5px; }
         this.scopedRecords.forEach(r => {
           const d = r.recordDate || '';
           if (!d) return;
-          const k = (win.dim === 'year' || win.dim === 'all') ? d.slice(0, 7) : d;
+          const k = C.vizUtil.bucketKeyOf(d, win.dim);
           if (win.keys.indexOf(k) < 0) return;
           map[k][d] = true; // 以自然日去重，避免同日多笔填报重复计数
         });
@@ -24849,18 +24841,17 @@ h4 { font-size: 14px; margin: 8px 0 5px; }
             return { key: k, label: k.slice(5) + '月', days, pct: max > 0 ? Math.round(days / max * 100) : 0 };
           });
         }
-        // 周：逐日按星期标注；月：逐日按日期号标注
+        // 周：逐日按星期标注；月：按周次标注（第N周）
         const wd = ['一', '二', '三', '四', '五', '六', '日'];
         return win.keys.map(k => {
           const days = Object.keys(map[k]).length;
-          const label = win.dim === 'week' ? (wd[this._weekday(k)] || k.slice(8)) : k.slice(8, 10);
+          const label = win.dim === 'week' ? (wd[this._weekday(k)] || k.slice(8)) : C.vizUtil.bucketLabel(win, k);
           return { key: k, label, days, pct: days > 0 ? 100 : 0 };
         });
       },
-      // 窗口内打卡天数合计：日/周/月=「有打卡的日期数」；年/全部=各月去重天数之和（月份互斥=窗口内总打卡天数）
+      // 窗口内打卡天数合计：各桶「有打卡的日期数」之和（周=逐日、月=各周、年=各月，桶间日期互斥）
       checkinTotal() {
-        if (this.vizDim === 'year' || this.vizDim === 'all') return this.checkinBuckets.reduce((a, b) => a + b.days, 0);
-        return this.checkinBuckets.filter(b => b.days > 0).length;
+        return this.checkinBuckets.reduce((a, b) => a + b.days, 0);
       },
       // 窗口内日历总天数：周=7；月=当月实际天数；年=当年实际天数；全部=窗口各月实际天数之和
       checkinDenominator() {
@@ -24883,14 +24874,16 @@ h4 { font-size: 14px; margin: 8px 0 5px; }
         const win = this.vizWindow;
         const cell = {}; win.keys.forEach(k => { cell[k] = {}; });
         const projTotals = {};
+        const daysByName = {};   // 每个项目/子任务在窗口内的完成天数（有填报记录的自然日去重）——图例「n天-n」用
         this.scopedRecords.forEach(r => {
           const d = r.recordDate || '';
           if (!d) return;
-          const k = (win.dim === 'year' || win.dim === 'all') ? d.slice(0, 7) : d;
+          const k = C.vizUtil.bucketKeyOf(d, win.dim);
           if (win.keys.indexOf(k) < 0) return;
+          const name = this.groupOf(r);   // 一级=项目名；下钻态=子任务名
+          (daysByName[name] = daysByName[name] || {})[d] = true;
           const amt = Number(r.actualNum) || 0;
           if (amt <= 0) return;
-          const name = this.groupOf(r);   // 一级=项目名；下钻态=子任务名
           cell[k][name] = (cell[k][name] || 0) + amt;
           projTotals[name] = (projTotals[name] || 0) + amt;
         });
@@ -24912,7 +24905,11 @@ h4 { font-size: 14px; margin: 8px 0 5px; }
         });
         return {
           maxTotal,
-          palette: projNames.map(n => ({ name: n, color: this.colorOf(n), total: projTotals[n] })),
+          palette: projNames.map(n => ({
+            name: n, color: this.colorOf(n), total: projTotals[n],
+            days: Object.keys(daysByName[n] || {}).length,
+            unit: this.legendUnit(n),
+          })),
           buckets,
         };
       },
@@ -24927,18 +24924,24 @@ h4 { font-size: 14px; margin: 8px 0 5px; }
       next() { if (this.vizDim === 'all') return; this.vizOffset = Math.max(0, this.vizOffset - 1); },
       // 「回到本周 / 本月 / 本年」：与习惯图 / 归档库 mc-now 同款一键跳回当前时段（仅偏离当前时段时显示）
       backNow() { this.vizOffset = 0; },
-      // 柱状图 x 轴标签（主图与完成量图共用）：年=「N月」；月=仅日期号；周=MM/DD；
+      // 柱状图 x 轴标签（主图与完成量图共用）：年=「N月」；月=「第N周」；周=MM-DD；
       // 全部=「N月」，但跨年时用「YY.MM」缩写避免不同年份同月份数字重复造成歧义
-      _bucketLabel(win, k) {
-        if (win.dim === 'year') return k.slice(5) + '月';
-        if (win.dim === 'month') return k.slice(8, 10);
-        if (win.dim === 'all') {
-          const crossYear = win.keys.some(x => x.slice(0, 4) !== win.keys[0].slice(0, 4));
-          return crossYear ? (k.slice(2, 4) + '.' + k.slice(5)) : (k.slice(5) + '月');
-        }
-        return k.slice(5) + '/' + k.slice(8);
-      },
+      _bucketLabel(win, k) { return C.vizUtil.bucketLabel(win, k); },
       back() { if (window.history.length > 1) history.back(); else location.hash = '#/projects'; },
+      // 图例「n天-n页」的单位：一级=该项目下子任务单位唯一时取之（单位混用则不写单位）；
+      // 下钻态=该子任务的单位（子任务自定义单位，如 页 / 章 / 节）
+      legendUnit(name) {
+        const S = this.$store;
+        if (this.drillPid) {
+          const sub = (S.state.project_subs || []).find(x => x && !x.deleted_at && x.pid === this.drillPid && (x.title || '未命名') === name);
+          return (sub && sub.unit) || '';
+        }
+        const proj = (S.state.projects || []).find(x => x && (x.name || '未命名') === name);
+        if (!proj) return '';
+        const units = [];
+        ((S.getSubs ? S.getSubs(proj.pid) : []) || []).forEach(s => { if (s && s.unit && units.indexOf(s.unit) < 0) units.push(s.unit); });
+        return units.length === 1 ? units[0] : '';
+      },
       // 取某项目名对应的固定颜色（与 computed.projColors 配套；详见 projColors 注释）
       // 放在 methods：以项目名为参数逐项调用，保证饼图与完成量柱状图「同种同色」。
       projColor(name) {
@@ -25053,10 +25056,11 @@ h4 { font-size: 14px; margin: 8px 0 5px; }
           </div>
           <p class="empty-tip" v-else>当前时段暂无完成量记录</p>
           <div class="viz-legend" v-if="checkinAmountBuckets.palette.length" style="margin-top:10px;">
-            <div class="viz-leg-item" v-for="p in checkinAmountBuckets.palette" :key="p.name">
+            <div class="viz-leg-item" v-for="p in checkinAmountBuckets.palette" :key="p.name"
+                 :title="p.name + '：完成 ' + p.days + ' 天 · 共 ' + p.total + (p.unit || '')">
               <span class="viz-dot" :style="{background: p.color}"></span>
               <span class="viz-leg-name">{{ p.name }}</span>
-              <span class="viz-leg-pct">{{ p.total }}</span>
+              <span class="viz-leg-pct"><b class="viz-leg-days">{{ p.days }}天</b>-{{ p.total }}{{ p.unit }}</span>
             </div>
           </div>
         </div>
