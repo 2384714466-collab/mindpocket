@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <title>MindPocket</title>
   <!-- 发版标识：每次更新 index.html 后 +1（版本自检脚本据此发现新版本并自动强刷，见文件末尾 versionGuard） -->
-  <meta name="mp-version" content="20261205.5" />
+  <meta name="mp-version" content="20261205.6" />
   <meta name="theme-color" content="#5b6cff" />
   <link rel="manifest" href="./manifest.webmanifest" />
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Ctext y='52' font-size='52'%3E%F0%9F%93%8B%3C/text%3E%3C/svg%3E" />
@@ -7348,7 +7348,19 @@ body.mask-habit-edit .fab { display: none; }
         // 母本已完成时，回放是「这段排期确实做完了」的唯一凭据；今天完成、今天回看不能凭空消失。
         // 今日待办（tasks / getTodaySubTasks）不看任务表实例，因此不会残留已完成项。
         if (it.doneReplay && it.done) return true;
-        if (s.is_archived || isSubComplete(s)) return false; // 已完成 / 已归档 → 今日不再显示
+        if (s.is_archived || isSubDoneLike(s)) {
+          // 母本已完成 / 已归档，但这条今天实例还停在「未勾选」——完成动作没走统一补齐时会出现
+          // （云同步导入、旧版本数据、批量改状态、外部改库）。此前直接 return false 会把整条从
+          // 今天的任务表里抹掉，看起来就是「12.05 到期，任务表里却没有这条记录」。
+          // 现在补成已完成回放：有真实留痕（勾选 / 计时 / 填报）的保留原样，只补状态不抹记录。
+          const traced = !!it.done || Number(it.durationSec) > 0 || it.manualMin != null;
+          if (!traced) {
+            it.done = true;
+            it.doneAt = it.doneAt || s.done_at || s.archived_ms || Date.now();
+            it.doneReplay = true;
+          }
+          return true;
+        }
       }
       if (!s) return true;                               // 历史日期且母本已不在：保留历史展示
       // 日期范围：未填即无限制；已打卡/有耗时的留痕实例与完成当日补登实例不受范围收敛
