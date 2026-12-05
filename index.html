@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <title>MindPocket</title>
   <!-- 发版标识：每次更新 index.html 后 +1（版本自检脚本据此发现新版本并自动强刷，见文件末尾 versionGuard） -->
-  <meta name="mp-version" content="20261202.1" />
+  <meta name="mp-version" content="20261205.5" />
   <meta name="theme-color" content="#5b6cff" />
   <link rel="manifest" href="./manifest.webmanifest" />
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Ctext y='52' font-size='52'%3E%F0%9F%93%8B%3C/text%3E%3C/svg%3E" />
@@ -164,7 +164,9 @@ body {
 .row-title { font-weight: 600; font-size: 15px; line-height: 1.35; }
 .row-title .rt-text { word-break: break-word; }
 .row-title .rt-badges { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; vertical-align: middle; margin-left: 2px; }
-.row-sub { font-size: 12px; color: var(--sub); margin-top: 2px; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+/* 描述过长（长 URL / 连续英文数字）自动折行：避免撑破条目、遮住右侧「安排/进度」按钮；
+   overflow-wrap:anywhere 同时把匿名文本项（裸插值）的最小宽度压到单字符，flex 才能真收缩 */
+.row-sub { font-size: 12px; color: var(--sub); margin-top: 2px; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; overflow-wrap: anywhere; word-break: break-word; min-width: 0; }
 .row-sub.good { color: var(--ok); }
 .row-sub.bad { color: var(--no); }
 /* 今日页：逾期任务「延期未完成」标记（含周期未完成的过期单次出现） */
@@ -1334,6 +1336,12 @@ body.mask-habit-edit .fab { display: none; }
 .tag-hist { display: flex; flex-wrap: wrap; gap: 6px; margin: 7px 0 2px; }
 .tag-cap { font-size: 12px; padding: 3px 10px; border-radius: 999px; border: 1px solid var(--line); background: #fff; color: var(--sub); cursor: pointer; }
 .tag-cap.on { background: #eef0ff; border-color: #c3caf5; color: var(--primary); font-weight: 600; }
+/* 子任务：所属父任务只读提示（父任务是关系，标签里的 ###父任务名 才是归属声明） */
+.tag-parent { margin: 6px 0 0; font-size: 11.5px; line-height: 1.5; color: var(--sub); }
+.tag-parent b { color: var(--text); font-weight: 600; }
+/* 「移出父任务」按钮：小号描边，紧跟父任务名，不抢标签输入框的视觉重心 */
+.tag-detach { margin-left: 6px; padding: 1px 8px; font-size: 11.5px; border-radius: 999px; border: 1px solid #c3caf5; background: #eef0ff; color: var(--primary); cursor: pointer; }
+.tag-detach:hover { background: #e2e6ff; }
 .tag-edit { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 8px; }
 .tag-edit .ptag { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; }
 .tag-edit .ptag .ptag-x { cursor: pointer; color: var(--sub); font-weight: 700; padding: 0 2px; }
@@ -2531,6 +2539,9 @@ body.mask-habit-edit .fab { display: none; }
   // 唯一系统内置分类：临时任务。其余业务分类一律不硬编码，由初始化预置 + 用户自定义。
   const QUICK_VIEW_ID = 'cat_quickview';
   const QUICK_VIEW_NAME = '临时任务';
+  // 放弃扣分：任务 / 子任务 / 项目子任务标记「已放弃」时统一扣 10 分，
+  // 且放弃动作本身不再按「完成/归档」发放任何正积分（+3/+5/+9 一律不发）。
+  const ABANDON_PENALTY = 10;
   const SYSTEM_CATEGORIES = [
     { _id: QUICK_VIEW_ID, name: QUICK_VIEW_NAME, is_system: true },
   ];
@@ -3898,14 +3909,19 @@ body.mask-habit-edit .fab { display: none; }
     t.isEmergency = false;
     t.arch_kind = (kind === 'abandon') ? 'abandon' : 'done';
     persist();
-    // 积分联动：收藏夹归档 +9；临时任务完成 +5；普通任务归档 +3（仅「未归档→归档」单向任务计分，避免重复完成重复加分）
-    if (!wasArchived && !t.cycle) {
-      if (isCollectionTask(t)) addPoints(9, 'collection', '归档: ' + t.title, t._id);
-      else if (t.category_id === QUICK_VIEW_ID) addPoints(5, 'temp_task', '完成临时任务: ' + t.title, t._id);
-      else {
-        // 与 markCopyDone 延期衰减同规则：按时 +3，逾期按「延迟天数」递减（地板 0），修复逾期任务归档仍全额计分
-        const delay = delayDaysOf(t);
-        addPoints(Math.max(0, 3 - delay), 'task_archive', (delay > 0 ? '延期完成(' + delay + '天): ' : '归档: ') + t.title, t._id);
+    // 积分联动：放弃 → 统一扣 10 分（不再按完成/归档发放 +3/+5/+9）；
+    // 归档：收藏夹 +9；临时任务完成 +5；普通任务归档 +3（仅「未归档→归档」单向任务计分，避免重复完成重复加分）
+    if (!wasArchived) {
+      if (kind === 'abandon') {
+        addPoints(-ABANDON_PENALTY, 'abandon', '放弃: ' + t.title, t._id);
+      } else if (!t.cycle) {
+        if (isCollectionTask(t)) addPoints(9, 'collection', '归档: ' + t.title, t._id);
+        else if (t.category_id === QUICK_VIEW_ID) addPoints(5, 'temp_task', '完成临时任务: ' + t.title, t._id);
+        else {
+          // 与 markCopyDone 延期衰减同规则：按时 +3，逾期按「延迟天数」递减（地板 0），修复逾期任务归档仍全额计分
+          const delay = delayDaysOf(t);
+          addPoints(Math.max(0, 3 - delay), 'task_archive', (delay > 0 ? '延期完成(' + delay + '天): ' : '归档: ') + t.title, t._id);
+        }
       }
     }
   }
@@ -3919,8 +3935,11 @@ body.mask-habit-edit .fab { display: none; }
     t.isEmergency = false;
     t.arch_kind = (kind === 'abandon') ? 'abandon' : 'done';
     persist();
-    // 积分联动：收藏夹彻底归档 +9；临时任务完成 +5；普通任务归档 +3
-    if (!t.cycle) {
+    // 积分联动：放弃 → 统一扣 10 分（周期任务同样适用，不做打卡加分）；
+    // 归档：收藏夹彻底归档 +9；临时任务完成 +5；普通任务归档 +3
+    if (kind === 'abandon') {
+      addPoints(-ABANDON_PENALTY, 'abandon', '放弃: ' + t.title, t._id);
+    } else if (!t.cycle) {
       if (isCollectionTask(t)) addPoints(9, 'collection', '归档: ' + t.title, t._id);
       else if (t.category_id === QUICK_VIEW_ID) addPoints(5, 'temp_task', '完成临时任务: ' + t.title, t._id);
       else {
@@ -3961,6 +3980,9 @@ body.mask-habit-edit .fab { display: none; }
     // 关键修复：积分发放时类别按「归档当时」的任务状态打标签；此处不再按「当前状态」推导类别，
     // 避免归档后任务被移出收藏夹/临时夹或改了分类（类别漂移）导致反查落空、积分漏回滚。
     reverseArchivePoints(id);
+    // 撤销「已放弃」：回滚放弃时扣的 10 分（幂等：无该记录时 reversePoints 直接返回 false）
+    reversePoints(id, 'abandon');
+    if (t.arch_kind === 'abandon') t.arch_kind = '';   // 清放弃标记，避免撤销后仍被「已放弃」筛选命中
     if (t.is_archived) {
       t.is_archived = false;
       t.archived_at = '';                    // 清空归档日：重新归档时会按新归档当日重算归属
@@ -4424,10 +4446,15 @@ body.mask-habit-edit .fab { display: none; }
     if (!t) return;
     const s = t.sub_tasks.find(s => s._id === subId);
     if (s) {
+      const wasArchived = !!s.is_archived;
       const k = (kind === 'abandon') ? 'abandon' : 'done';
       s.is_archived = true; s.archived_ms = Date.now(); s.archived_at = todayStr(); s.isEmergency = false; s.arch_kind = k;
       if (k === 'done' && !s.is_done) s.is_done = true;
       persist();
+      // 积分联动：子任务「已放弃」统一扣 10 分（普通归档不额外计分，完成分在打卡入口发放）
+      if (k === 'abandon' && !wasArchived) {
+        addPoints(-ABANDON_PENALTY, 'abandon', '放弃子任务: ' + s.title, id + '_' + subId);
+      }
     }
   }
   // 放弃任务：归档到全局已归档仓库并标记 arch_kind='abandon'（仓库据此显示 🚫 已放弃）
@@ -4479,6 +4506,9 @@ body.mask-habit-edit .fab { display: none; }
     if (!t) return;
     const s = t.sub_tasks.find(s => s._id === subId);
     if (s) {
+      // 撤销「已放弃」：回滚放弃时扣的 10 分（须在 rollbackEntityPoints 之前，避免该笔扣分被计入净额重复返还），
+      // 并清掉放弃标记，避免撤销后仍被「已放弃」筛选命中。
+      if (s.arch_kind === 'abandon') { reversePoints(t._id + '_' + subId, 'abandon'); s.arch_kind = ''; }
       // —— 按日撤销（全局已归档仓库）：周期/自定义区间子任务在仓库中按「每个已打卡日」展开为多条目，
       // 撤销某日条目 = 仅删除该日的打卡记录并恢复子任务活跃态（今日可重新打卡）；
       // 过往日期的打卡记录与对应积分完全不受影响。
@@ -6717,6 +6747,90 @@ body.mask-habit-edit .fab { display: none; }
     persist();
     return moved;
   }
+  // 子任务「移出父任务」→ 转为独立任务（顶层任务）。
+  // 触发动机：标签里的 ###父任务名 是「归属某父任务」的语法，删掉它就意味着不再归属任何父任务。
+  // 此前的实现里父任务只是关系、标签里也回填了 ###，删掉后保存只改分类、关系仍在 ——
+  // 表现为「标签变了但仍挂在父任务下，保存不了」。
+  // 这里把子任务整条（含周期 / 区间打卡历史、归档副本、完成态）搬到一条新任务上，
+  // 再从原父任务摘除：历史留痕、日历点阵、已归档仓库都不丢。
+  function detachSubTaskToTask(taskId, subId, fields) {
+    const t = findTask(taskId);
+    if (!t || !Array.isArray(t.sub_tasks)) return null;
+    const si = t.sub_tasks.findIndex(x => x && x._id === subId);
+    if (si < 0) return null;
+    const s = t.sub_tasks[si];
+    const f = fields || {};
+    const has = k => Object.prototype.hasOwnProperty.call(f, k);
+    const put = (k, d) => has(k) ? f[k] : (s[k] !== undefined && s[k] !== null ? s[k] : d);
+    // 分类：表单里改过按表单；否则沿用子任务自身，自身为空则跟随父任务（保持原来的视觉归属）
+    const catId = has('category_id') ? (f.category_id || null) : (s.category_id || t.category_id || null);
+    let pcat = has('parent_category') ? (f.parent_category || '') : (s.category_id ? (s.parent_category || '') : (t.parent_category || ''));
+    if (catId && !pcat) { const c = findCategory(catId); if (c && c.parent) pcat = c.parent; }
+    const cc = catId ? findCategory(catId) : null;
+    const done = !!s.is_done, arch = !!s.is_archived;
+    const cyc = put('cycle', null) || null;
+    const nt = {
+      _id: uid('task'),
+      title: ((has('title') ? f.title : s.title) || '').trim() || '未命名任务',
+      desc: put('desc', ''),
+      material_notes: put('material_notes', ''),
+      material_link: put('material_link', ''),
+      category_id: catId,
+      parent_category: pcat,
+      category: cc ? cc.name : '',
+      // 与父任务保持同一归属夹（收藏夹 / 模版夹性质随任务走）
+      is_template: !!t.is_template,
+      is_collection: !!t.is_collection,
+      // —— 时间体系（与任务同款）——
+      date_mode: put('date_mode', '') || 'single',
+      plan_year: put('plan_year', null),
+      plan_month: put('plan_month', null),
+      plan_week: put('plan_week', null),
+      execute_date: put('execute_date', null),
+      date_start: put('date_start', ''),
+      date_end: put('date_end', ''),
+      time_mode: put('time_mode', null),
+      week_offset: put('week_offset', null),
+      // —— 周期（含结束方式 / 起始日 / 延期机制）——
+      cycle: cyc,
+      cycle_start_date: put('cycle_start_date', ''),
+      cycle_end_date: put('cycle_end_date', ''),
+      cycle_end_mode: put('cycle_end_mode', ''),
+      cycle_end_count: Number(put('cycle_end_count', 0)) || 0,
+      cycle_delay_mode: put('cycle_delay_mode', '') || (cyc ? defaultCycleDelayMode(cyc.type, put('cycle_end_mode', '')) : ''),
+      // —— 提醒 / 进度 / 标记 ——
+      enable_remind: !!put('enable_remind', false),
+      remind_time: put('remind_time', ''),
+      progress_info: (has('progress_info') ? f.progress_info : s.progress_info) || { enable: false, media_type: 'book', progress_value: '' },
+      isEmergency: has('isEmergency') ? !!f.isEmergency : !!s.isEmergency,
+      linkPomodoro: has('linkPomodoro') ? !!f.linkPomodoro : (s.linkPomodoro !== false),
+      showArrangeBtn: true,
+      // —— 历史留痕：原样搬走，日历点阵 / 已归档仓库 / 执行历史不断档 ——
+      cycle_history: JSON.parse(JSON.stringify(s.cycle_history || [])),
+      doneDates: (s.doneDates || []).slice(),
+      doneOverdueDates: (s.doneOverdueDates || []).slice(),
+      archived_copies: (s.archived_copies || []).slice(),
+      archive_snapshot: s.archive_snapshot ? JSON.parse(JSON.stringify(s.archive_snapshot)) : null,
+      finishHistory: JSON.parse(JSON.stringify(s.finishHistory || [])),
+      // —— 完成态：任务没有「完成但未归档」状态，勾过完成即按已归档落地（可在已归档撤销）——
+      is_archived: done || arch,
+      archived_at: s.archived_at || (done ? todayStr() : ''),
+      archived_ms: s.archived_ms || (done ? Date.now() : 0),
+      arch_kind: s.arch_kind || (done ? 'done' : ''),
+      sub_tasks: [],
+      create_at: Date.now(),
+    };
+    // 摘除子任务 → 新任务插到原父任务之后（保持列表位置感）
+    t.sub_tasks.splice(si, 1);
+    const ti = state.tasks.findIndex(x => x && x._id === taskId);
+    if (ti >= 0) state.tasks.splice(ti + 1, 0, nt); else state.tasks.unshift(nt);
+    // 「是否提醒」主任务副本：同步归属到新任务（与 moveSubTaskToParent 同口径，只改 source_pid）
+    state.tasks.forEach(x => {
+      if (x && x.is_sub_remind_copy && x.source_sub_sid === subId) { x.source_pid = nt._id; }
+    });
+    persist();
+    return nt;
+  }
   // 拖拽排序：按给定 id 顺序重排分类数组
   function setCategoriesOrder(orderedIds) {
     state.categories.sort((a, b) => orderedIds.indexOf(a._id) - orderedIds.indexOf(b._id));
@@ -6952,6 +7066,81 @@ body.mask-habit-edit .fab { display: none; }
     tb.instances = tb.instances.filter(it => !(it && it.sid === sid && it.doneReplay));
     return tb.instances.length !== before;
   }
+  // 完成 / 「已全部完成」归档时，把整段排期一次性落成「已完成」记录：
+  //   此前只按「打开哪一天补哪一天」懒生成，用户从开始日翻到结束日时，没打开过的日期就是空白，
+  //   尤其是结束当天 —— 那条记录要么压根没生成，要么是完成前留下的未勾选项。
+  // 现在：区间 [sub_start, min(sub_end, 今天)] 内
+  //   · 缺实例 → 补一条已完成回放；
+  //   · 已有「空实例」（未勾选、无计时、无手动填报）→ 直接置为已完成回放；
+  //   · 有真实留痕（已勾选 / 有耗时 / 有手动填报）→ 原样保留，不覆盖用户记录。
+  // 未来日期不补，避免「今天之后每天都是已完成」。
+  function fillTaskBoardSpanOnDone(s) {
+    if (!s || s.deleted_at || !s.inTaskBoard) return 0;
+    if (s.arch_kind === 'abandon') return 0;
+    const tb = state.taskBoard || (state.taskBoard = { instances: [] });
+    const end = (s.sub_end && s.sub_end < todayStr()) ? s.sub_end : todayStr();
+    let d = s.sub_start || '';
+    if (!d || d > end) return 0;
+    const map = {};
+    (tb.instances || []).forEach(it => { if (it && it.sid === s.sid) map[it.date] = it; });
+    const doneAt = s.done_at || s.archived_ms || Date.now();
+    let n = 0, guard = 0;
+    while (d <= end && guard++ < 800) {
+      const it = map[d];
+      if (!it) {
+        tb.instances.push({
+          iid: uid('tbi'), sid: s.sid, pid: s.pid, date: d,
+          title: s.title || '',
+          done: true, doneAt: doneAt,
+          durationSec: 0, manualMin: null,
+          timing: false, timerStart: null,
+          createdAt: Date.now(),
+          autoRemind: false,
+          doneReplay: true,
+        });
+        n++;
+      } else if (!it.done && !it.timing && !(Number(it.durationSec) > 0) && it.manualMin == null) {
+        it.done = true; it.doneAt = doneAt; it.doneReplay = true;
+        n++;
+      }
+      d = addDays(d, 1);
+    }
+    return n;
+  }
+  // 填报把「总目标」填满 → 子任务自动完成（与手动「标记完成」同口径）。
+  // 此前 isSubComplete 靠 finished >= total 天然为真，但状态字段仍停在「进行中」、开始/结束区间也没补，
+  // 卡片上看不到 📅 区间、长按编辑状态还是进行中，像「只完成了一半」。
+  // auto_done_fill 标记：删除填报导致进度回落后，只回退这一次「自动完成」，不误动手动完成的子任务。
+  function autoMarkSubDoneOnFill(s, recordDate) {
+    if (!s) return;
+    if (!(s.enableTotal && Number(s.total) > 0)) return;
+    if ((Number(s.finished) || 0) < Number(s.total)) return;
+    if (s.sub_done) return;                 // 已手动标记完成：保留原 done_at / 状态
+    s.sub_done = true;
+    s.done_at = Date.now();
+    s.doneUndone = false;
+    s.status = SUB_STATUS_DONE;
+    s.auto_done_fill = true;
+    // 区间：结束 = 完成填报日（补卡往日历时用那天，晚于今天则收敛到今天）；开始 = 首次填报日
+    const td = todayStr();
+    const d = (recordDate && recordDate <= td) ? recordDate : td;
+    if (!s.sub_end) s.sub_end = d;
+    if (!s.sub_start) {
+      const first = (state.project_records || [])
+        .filter(r => r && r.sid === s.sid && !r.deleted_at && r.recordDate)
+        .map(r => r.recordDate).sort()[0] || '';
+      s.sub_start = first || s.sub_end;
+    }
+    if (s.sub_start && s.sub_end && s.sub_start > s.sub_end) s.sub_start = s.sub_end;
+    fillTaskBoardSpanOnDone(s);
+    // 「是否提醒」副本同步归档（与手动完成一致）；不在此 persist，由调用方 addRecord 统一落盘，
+    // 避免同一次操作压出两份撤销快照。
+    const copy = (state.tasks || []).find(t => t.is_sub_remind_copy && t.source_sub_sid === s.sid);
+    if (copy && !copy.is_archived) {
+      copy.is_archived = true; copy.archived_ms = Date.now(); copy.archived_at = todayStr();
+      copy.autoArchivedByCopies = true; touch(copy);
+    }
+  }
   function updateSub(sid, patch) {
     const s = state.project_subs.find(x => x.sid === sid);
     if (!s) return;
@@ -6967,7 +7156,7 @@ body.mask-habit-edit .fab { display: none; }
       pruneTaskBoardOutOfRange(sid, s.sub_start, s.sub_end);
     }
     // 编辑保存把状态改为「已完成」（手动完成）时，同样补齐区间（与 toggleSubDone 同口径）
-    if (!_wasDone && isSubDoneLike(s)) fillSubSpanOnDone(s);
+    if (!_wasDone && isSubDoneLike(s)) { fillSubSpanOnDone(s); fillTaskBoardSpanOnDone(s); }
     // 反过来：从完成改回未完成（状态改「进行中」/ 取消勾选完成）→ 清掉任务表的完成回放实例
     if (_wasDone && !isSubDoneLike(s)) purgeDoneReplayInstances(sid);
     touch(s);
@@ -7019,13 +7208,15 @@ body.mask-habit-edit .fab { display: none; }
       // 已完成 / 已归档的母本：不再按日排期，但历史日期要能回看「这段区间里的完成记录」。
       // 此前这里直接 return（完成即停生成），用户完成后再翻回排期区间，任务表一条记录都没有 ——
       // 看起来就像「勾了进入任务表却没生效」。现在只为过去的日子补一条「已完成」回放记录：
-      //   · 今天 / 未来不回放：今日待办不残留已完成项（展示层本就有此语义），也不占存储；
+      //   · 未来不回放：还没到的排期日不预生成，避免「今天之后每天都是已完成」；
+      //     但「今天」要回放 —— 完成当天就是区间最后一天时，任务表当天也必须有这条完成记录，
+      //     否则从开始日一路看过来，恰好结束那天是空的（用户反馈的缺记录问题）。
       //   · 实例带 doneReplay 标记：用户在任务表上任何操作（勾选 / 计时 / 填报）都会把它转成真实实例，
       //     撤销完成时只清理仍带标记的，改过的不动。
       if (isSubComplete(s) || s.is_archived) {
         // 「已放弃」归档不算完成：不伪造已完成记录（放弃的任务在任务表里保持真实未完成态）
         if (s.arch_kind === 'abandon') return;
-        if (date >= todayStr()) return;
+        if (date > todayStr()) return;
         tb.instances.push({
           iid: uid('tbi'), sid: s.sid, pid: s.pid, date: date,
           title: s.title || '',
@@ -7153,6 +7344,10 @@ body.mask-habit-edit .fab { display: none; }
       const s = bySid[it.sid];
       if (isToday) {
         if (!s || s.deleted_at) return false;            // 母本已删除
+        // 完成回放（排期区间内的已完成记录）：今天也保留，且排在已完成段。
+        // 母本已完成时，回放是「这段排期确实做完了」的唯一凭据；今天完成、今天回看不能凭空消失。
+        // 今日待办（tasks / getTodaySubTasks）不看任务表实例，因此不会残留已完成项。
+        if (it.doneReplay && it.done) return true;
         if (s.is_archived || isSubComplete(s)) return false; // 已完成 / 已归档 → 今日不再显示
       }
       if (!s) return true;                               // 历史日期且母本已不在：保留历史展示
@@ -7248,6 +7443,7 @@ body.mask-habit-edit .fab { display: none; }
       s.status = '进行中'; // 取消完成 → 回到进行中（自定义非完成状态可再手动设回）
       // 真实填报已满格时回算 finished 仍是 total（记录还在），需显式撤销标记让完成判定失效
       s.doneUndone = true;
+      s.auto_done_fill = false;   // 手动撤销后由用户接管，删除旧填报不再自动回退
       if (s.enableTotal && s.total > 0) {
         const sum = state.project_records.filter(r => r.sid === sid && !r.deleted_at)
           .reduce((a, r) => a + (Number(r.actualNum) || 0), 0);
@@ -7261,8 +7457,10 @@ body.mask-habit-edit .fab { display: none; }
       s.done_at = Date.now(); // 记录完成时刻 → 完成区内按完成先后排列
       s.status = '已完成';   // 标记完成 → 工作流状态同步为已完成
       s.doneUndone = false;  // 重新完成 → 清除撤销标记
+      s.auto_done_fill = false;  // 手动标记完成接管，不再是「填报自动完成」
       s.isEmergency = false;  // 标记完成即清空紧急标记（视为已处理）
       fillSubSpanOnDone(s);             // 未设开始 / 结束时间 → 完成当日为结束、首次填报日为开始
+      fillTaskBoardSpanOnDone(s);       // 任务表：整段排期（含结束当天）一次补齐已完成记录
       linkSubRemindArchive(sid, true);  // 母本标记完成 → 提醒副本同步归档（双向镜像 markCopyDone）
     }
     touch(s); persist();
@@ -7289,6 +7487,7 @@ body.mask-habit-edit .fab { display: none; }
       // 完成归档同样补齐时间跨度：开始日期未填 → 第一次填报日期（无填报则归档当日）；
       // 结束日期未填 → 归档当日。与 toggleSubDone / 编辑保存口径一致（手动填过的日期一律保留）。
       fillSubSpanOnDone(s);
+      fillTaskBoardSpanOnDone(s);   // 任务表：整段排期（含结束当天）一次补齐已完成记录
     } else {
       // 已放弃：不动完成态与进度；工作流状态标记「已放弃」（自定义状态体系外的内置态）
       s.status = '已放弃';
@@ -7302,11 +7501,17 @@ body.mask-habit-edit .fab { display: none; }
     s.arch_kind = k;
     s.isEmergency = false;
     touch(s); persist();
+    // 积分联动：项目子任务「已放弃」统一扣 10 分（「已全部完成」不在此计分）
+    if (k === 'abandon') {
+      addPoints(-ABANDON_PENALTY, 'abandon', '放弃项目子任务: ' + (s.title || ''), sid);
+    }
   }
   // 撤销项目子任务归档：完整还原归档前状态（进度 / 完成态 / 工作流状态 / 归档标记全回滚）
   function undoArchiveProjectSub(sid) {
     const s = state.project_subs.find(x => x.sid === sid);
     if (!s || !s.is_archived) return;
+    // 撤销「已放弃」：回滚放弃时扣的 10 分（幂等）
+    reversePoints(sid, 'abandon');
     s.is_archived = false; s.archived_at = ''; s.archived_ms = 0; s.arch_kind = '';
     if (s.sub_done && !s.arch_prev_done) { s.sub_done = false; s.done_at = null; }
     s.status = s.arch_prev_status || '进行中';
@@ -7542,8 +7747,11 @@ body.mask-habit-edit .fab { display: none; }
     // 累加子任务 finished（无数字校验，0/大于/小于计划均可）+ 累加已花费时间
     const s = state.project_subs.find(x => x.sid === sid);
     if (s) {
+      const wasDone = isSubComplete(s);
       s.finished = (Number(s.finished) || 0) + n;
       s.spentMin = Math.max(0, (Number(s.spentMin) || 0) + sp);
+      // 本次填报把总目标填满 → 自动完成：补区间 + 状态置「已完成」（否则卡片没有 📅 区间、编辑里仍是进行中）
+      if (!wasDone && isSubComplete(s)) autoMarkSubDoneOnFill(s, recordDate);
       touch(s);
     }
     persist();
@@ -7582,6 +7790,7 @@ body.mask-habit-edit .fab { display: none; }
     if (!s || !rec) return;
     const amt = Number(rec.actualNum) || 0;
     if ((Number(s.finished) || 0) - amt < 0) return;
+    const wasDone = isSubComplete(s);   // 删除前是否已完成（用于判断「自动完成」是否需要回退）
     // 积分联动：撤销填报，收回积分（各类积分按「记录级 refId」独立精确收回）
     // 旧数据兼容：历史版本的 project_sub / study_work 使用子任务级 refId（sid / sid+'_study'），
     // 这类记录无法定位到具体哪一条填报，仅在「该子任务只剩这一条有效填报」时精确撤销，
@@ -7601,6 +7810,16 @@ body.mask-habit-edit .fab { display: none; }
     touch(rec);
     s.finished = Math.max(0, (Number(s.finished) || 0) - amt);
     s.spentMin = Math.max(0, (Number(s.spentMin) || 0) - sp);
+    // 进度回落到总目标以下 → 收回「填报自动完成」：状态回进行中、清完成戳，任务表完成回放一并收回。
+    // 只回退 auto_done_fill（自动置的），用户手动标记过完成的不动。
+    // 注意用 finished < total 判断，不能再用 isSubComplete：此刻 sub_done 仍为 true，会被自身短路成「还完成」。
+    if (wasDone && s.auto_done_fill && s.enableTotal && Number(s.total) > 0
+      && (Number(s.finished) || 0) < Number(s.total)) {
+      s.sub_done = false; s.done_at = null; s.auto_done_fill = false;
+      if (s.status === SUB_STATUS_DONE) s.status = SUB_STATUS_BUILTIN;
+      purgeDoneReplayInstances(s.sid);
+      linkSubRemindArchive(s.sid, false);   // 提醒副本移出归档库（与手动撤销完成一致）
+    }
     touch(s);
     persist();
   }
@@ -9331,7 +9550,7 @@ body.mask-habit-edit .fab { display: none; }
     // 闲趣随机卡
     getLeisurePool, categoryChainNames,
     // 分类
-    findCategory, addCategory, updateCategory, deleteCategory, migrateCategoryTasks, reParentCategory, batchDeleteCategoryTasks, setCategoriesOrder, getQuickViewCatId, ensureCategory, isCollCat, isLearningCat, isPomoDefaultCat, folderOfCat, catInFolder, dupeNameInFolder, ensureParentTaskForCategory, addTaskUnderLevel3, convertTaskToSubTask, moveSubTaskToParent, descendantCategoryIds, matchCategory, parseTagString,
+    findCategory, addCategory, updateCategory, deleteCategory, migrateCategoryTasks, reParentCategory, batchDeleteCategoryTasks, setCategoriesOrder, getQuickViewCatId, ensureCategory, isCollCat, isLearningCat, isPomoDefaultCat, folderOfCat, catInFolder, dupeNameInFolder, ensureParentTaskForCategory, addTaskUnderLevel3, convertTaskToSubTask, moveSubTaskToParent, detachSubTaskToTask, descendantCategoryIds, matchCategory, parseTagString,
     // 进度记录单位（内置可删除/新增）
     getProgressUnits, addProgressUnit, removeProgressUnit, unitLabelOf, trimNum,
     // 奇想 / 临时任务
@@ -11270,8 +11489,14 @@ body.mask-habit-edit .fab { display: none; }
   C.TaskFormCore = {
     name: 'TaskFormCore',
     mixins: [C.MaterialLinkMixin], // 素材链接识别：原内联实现已抽出，行为不变
-    props: { draft: { type: Object, required: true }, simpleDate: { type: Boolean, default: false }, hideTag: { type: Boolean, default: false }, hideTime: { type: Boolean, default: false }, isCopy: { type: Boolean, default: false }, autoExpandFilled: { type: Boolean, default: false } },
-    emits: ['convert-habit'],
+    props: { draft: { type: Object, required: true }, simpleDate: { type: Boolean, default: false }, hideTag: { type: Boolean, default: false }, hideTime: { type: Boolean, default: false }, isCopy: { type: Boolean, default: false }, autoExpandFilled: { type: Boolean, default: false },
+      // 子任务编辑：当前所属父任务标题（只读展示用）。父任务是「关系」而不是标签，
+      // 不再把它拼成 ###三级 回填进输入框 —— 否则用户删掉 ### 保存后，下次打开又被拼回来，
+      // 看起来像「三级标签删不掉、也转不成一级标签」。需要换父任务时手写 ###新父任务名 即可。
+      parentTaskName: { type: String, default: '' },
+      // 子任务：是否显示「移出父任务」按钮（转为独立任务）；主任务编辑等场景不显示
+      canDetach: { type: Boolean, default: false } },
+    emits: ['convert-habit', 'detach-parent'],
     data() {
       return {
         advOpen: false,
@@ -11695,6 +11920,12 @@ body.mask-habit-edit .fab { display: none; }
               <label class="fld">标签输入
                 <input type="text" v-model="draft.tagInput" @blur="parseTags" @keyup.enter="parseTags" @keyup="onTagKey" placeholder="#一级##二级，空格分隔多条" />
               </label>
+              <!-- 子任务：父任务是「关系」不是标签，单独只读展示；标签里的 ###父任务名 表示归属，
+                   删掉它保存 → 询问是否移出父任务（转独立任务）；也可直接点右侧「移出」 -->
+              <p class="tag-parent" v-if="parentTaskName">
+                所属父任务：<b>{{ parentTaskName }}</b>
+                <button type="button" class="tag-detach" v-if="canDetach" @click="$emit('detach-parent')">移出</button>
+              </p>
               <!-- 历史标签胶囊：当前夹下最近编辑的 5 个标签（一级 / 二级均可，二级显示 一级|二级）；
                    五个互斥，点击即单选（再点同一个取消），快速设置 -->
               <div class="tag-hist" v-if="recentTagCaps.length">
@@ -12029,6 +12260,8 @@ body.mask-habit-edit .fab { display: none; }
     data() {
       return {
         form: null, showDel: false, showTerminateConfirm: false,
+        // 「删掉标签里的 ###父任务名 / 点移出按钮」→ 移出父任务（转独立任务）二次确认
+        showDetachConfirm: false,
         // 执行历史折叠状态（与主任务执行历史一致：仅临时生效、默认折叠，不做持久化）
         execHistOpen: false,
         // 执行历史：打卡 / 撤销打卡 二次确认（防误触）
@@ -12106,6 +12339,12 @@ body.mask-habit-edit .fab { display: none; }
         const s = this.sub;
         return !!(s && s.autoArchivedByCopies);
       },
+      // 所属父任务标题（只读展示在标签组内）：新建态不展示
+      parentTaskTitle() {
+        if (this.isNew) return '';
+        const t = this.$store.findTask(this.taskId);
+        return (t && t.title ? String(t.title) : '').trim();
+      },
       // —— 执行历史模块可见性：与主任务口径一致 ——
       // 仅「周期子任务」或「自定义区间子任务」展示；新建态与普通一次性子任务整块隐藏。
       hasExecHist() {
@@ -12118,15 +12357,17 @@ body.mask-habit-edit .fab { display: none; }
       const s = this.sub;
       // 标签输入回填：把子任务自身归属分类（二级 → 「#一级##二级」，一级 → 「#一级」）还原为标签串，
       // 否则长按进入编辑时输入框恒为空（看起来像「没有标签记录」）。子任务自身无分类时留空（继承父任务展示）。
-      // 三级标签（###）语义 = 父任务名，回填时需带上当前父任务标题
-      const parentTask = this.$store.findTask(this.taskId);
-      const parentTitle = (parentTask && parentTask.title ? String(parentTask.title) : '').trim();
+      // 父任务名以 ###父任务名 形式回填：标签里删掉这一段 = 不再归属父任务 → 保存时询问是否移出父任务
+      // （见 save / detachSubTaskToTask）。父任务标题含空格或 # 时不回填，避免污染标签解析，改用只读行 + 移出按钮。
+      const pTitle = (this.parentTaskTitle || '').trim();
+      const canTagParent = !!pTitle && !/[\s#]/.test(pTitle);
       const catText = (cid, pcid) => {
         if (!cid) return '';
         const c = this.$store.findCategory(cid);
         if (!c) return '';
         const p = c.parent ? this.$store.findCategory(c.parent) : (pcid ? this.$store.findCategory(pcid) : null);
-        return p ? ('#' + p.name + '##' + c.name) : ('#' + c.name);
+        const base = p ? ('#' + p.name + '##' + c.name) : ('#' + c.name);
+        return canTagParent ? (base + '###' + pTitle) : base;
       };
       const base = { title: '', desc: '', material_notes: '', material_link: '', category_id: null, parent_category: '', date_mode: '', plan_year: null, plan_month: '', execute_date: '', date_start: '', date_end: '', enable_remind: false, remind_time: '', cycle: null, progress_info: { enable: false, media_type: '', progress_value: '' }, isEmergency: false, hasCheckbox: true, week_offset: null, time_mode: null, cycle_end_date: '', cycle_end_mode: '', cycle_end_count: 0,       // 新建子任务：自身无分类，按【父任务分类】是否为默认计时标签（学习 / 兼职）决定默认勾选关联番茄正计时
       cycle_start_date: '', cycle_delay_mode: '', linkPomodoro: this.$store.isPomoDefaultCat(this.parentCatId),
@@ -12142,10 +12383,8 @@ body.mask-habit-edit .fab { display: none; }
           material_notes: s.material_notes || '',
           material_link: s.material_link || '',
           category_id: s.category_id || null,
-          // 标签串回填 = 一/二级分类 + ### 父任务名（三级即父任务），便于直接改任一级别；
-          // 父任务标题含空格 / # 时会破坏「空格分词」的标签语法，此时不回填三级，避免解析出错。
-          tagInput: catText(s.category_id, s.parent_category) +
-            (parentTitle && !/[\s#]/.test(parentTitle) ? ('###' + parentTitle) : ''),
+          // 标签串只回填分类（#一级 / #一级##二级）；父任务不写入标签串（见上方说明）
+          tagInput: catText(s.category_id, s.parent_category),
           // 关联番茄正计时：与展示层同一套 opt-out 口径——仅显式 false 视为关闭
           linkPomodoro: s.linkPomodoro !== false,
           parent_category: s.parent_category || '',
@@ -12177,6 +12416,9 @@ body.mask-habit-edit .fab { display: none; }
           cycle_start_date: s.cycle_start_date || '',
           cycle_delay_mode: s.cycle_delay_mode || this.$store.defaultCycleDelayMode(s.cycle && s.cycle.type, s.cycle_end_mode || ''),
         });
+        // 本次打开时标签串里是否真的带了 ###父任务名：带着才可能被用户「删掉」，
+        // 保存时据此判断是否需要询问「移出父任务」（见 save）
+        this._hadParentTag = canTagParent && !!s.category_id;
       } else {
         this.form = base;
       }
@@ -12307,6 +12549,41 @@ body.mask-habit-edit .fab { display: none; }
         }
         // 周期规则校验（与 TaskFormCore / 主任务详情保存口径一致）：非法或失焦未校验时阻断保存
         if (this.$refs.tfc && this.$refs.tfc.validateCycleRule && !this.$refs.tfc.validateCycleRule()) return;
+        // 标签里的 ###父任务名 被删掉、且分类链仍是原分类（#一级##二级 → #一级 / 只删尾部 ###）
+        // → 视为「不再归属父任务」，先询问是否移出；取消则按普通保存继续（父任务关系保留）。
+        // 若整串标签换成了另一个分类（如 #学习##生活sop → #工作##跑腿），那是「改标签」而非「移除父任务」，
+        // 仍走原有保存流程（父任务随分类迁移），避免每次换标签都被追问。
+        const snap = this.subSnapshot();
+        const newCat = this.form.category_id || null;
+        const keepChain = !!(snap && newCat && (newCat === snap.cat || newCat === snap.pcat));
+        if (!this.isNew && this._hadParentTag && !this.form.hasLevel3 && keepChain && this.sub) {
+          this._detachFromSave = true;
+          this.showDetachConfirm = true;
+          return;
+        }
+        this.doSave();
+      },
+      // 「移出父任务」显式入口（标签组内的按钮）
+      askDetach() {
+        if (this.isNew || !this.sub) return;
+        // 标签可能刚改未失焦：先解析一次，避免移出后沿用的是旧分类
+        if (this.$refs.tfc && this.$refs.tfc.parseTags) { try { this.$refs.tfc.parseTags(); } catch (e) {} }
+        this._detachFromSave = false;
+        this.showDetachConfirm = true;
+      },
+      cancelDetach() {
+        this.showDetachConfirm = false;
+        // 由「保存」触发的确认：取消 = 保留父任务关系继续保存；由按钮触发：取消 = 什么都不做
+        if (this._detachFromSave) this.doSave();
+      },
+      confirmDetach() {
+        this.showDetachConfirm = false;
+        if (this.$refs.tfc && this.$refs.tfc.parseTags) { try { this.$refs.tfc.parseTags(); } catch (e) {} }
+        const nt = this.$store.detachSubTaskToTask(this.taskId, this.subId, this.extra());
+        this.$emit('close');
+        if (nt) alert('已移出父任务，转为独立任务「' + nt.title + '」，可在任务夹中查看。');
+      },
+      doSave() {
         // 保存前快照子任务旧归属：标签改动后需据此判断是否把父任务一并迁移（见 syncParentCategory）
         const before = this.subSnapshot();
         if (this.isNew) {
@@ -12393,7 +12670,7 @@ body.mask-habit-edit .fab { display: none; }
         <div class="modal-body" v-if="form">
           <!-- auto-expand-filled：与主任务详情一致——长按进入编辑时，凡已有记录的折叠组（含「指定周」时间组）自动展开，还原上一次的记忆 -->
           <!-- 标签组已对子任务放开（与主任务同款）：#一级##二级 改归属分类；###父任务名 改写父任务 -->
-          <TaskFormCore ref="tfc" :draft="form" :auto-expand-filled="true" />
+          <TaskFormCore ref="tfc" :draft="form" :auto-expand-filled="true" :parent-task-name="parentTaskTitle" :can-detach="!isNew" @detach-parent="askDetach" />
           <div class="edit-toggle">
             <label class="switch">
               <input type="checkbox" v-model="form.hasCheckbox" />
@@ -12434,6 +12711,18 @@ body.mask-habit-edit .fab { display: none; }
             <div class="modal-actions">
               <button class="btn ghost" @click="showDel=false">取消</button>
               <button class="btn danger" @click="confirmDel">确定删除</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- 移出父任务：标签里删掉 ###父任务名 / 点「移出」按钮后的二次确认 -->
+        <div class="chart-confirm" v-if="showDetachConfirm" @click.self="cancelDetach">
+          <div class="idea-choice-box" @click.stop>
+            <div class="idea-choice-title">移出父任务？</div>
+            <p class="tip">「{{ form.title }}」将从父任务 <b>{{ parentTaskTitle }}</b> 中移出，转为<b>独立任务</b>。标签与历史打卡记录一并保留，可在任务夹中查看。取消则只更新标签、保留父任务关系。</p>
+            <div class="modal-actions">
+              <button class="btn ghost" @click="cancelDetach">取消</button>
+              <button class="btn primary" @click="confirmDetach">确认移出</button>
             </div>
           </div>
         </div>
@@ -14071,7 +14360,7 @@ body.mask-habit-edit .fab { display: none; }
       // 纳入范围与原分组口径保持一致（不新增/不丢条目），仅取消分组与每组 30 条截断。
       detailRecords() {
         const cats = ['habit', 'cycle_task', 'project_sub', 'project_report', 'project_finish',
-          'study_work', 'study_task', 'sub_task', 'collection', 'task_archive'];
+          'study_work', 'study_task', 'sub_task', 'collection', 'task_archive', 'abandon'];
         const all = (this.$store.state.wish_records || []).filter(r => {
           // 已撤销 / 习惯撤销 / 删除回滚 / 撤销兑换 的明细不展示（余额均已回退或独立留痕，纯展示记录）
           if (r.status === 'reversed') return false;
@@ -21940,13 +22229,14 @@ body.mask-habit-edit .fab { display: none; }
       spentText(s) { return this.$store.fmtSpent(this.spentMin(s)); },
       estMin(s) { return Number(s.estMin) || 0; },
       estText(s) { return this.$store.fmtSpent(this.estMin(s)); },
-      // 有预计耗时 → 按 已花费/预计 占比；无预计耗时 → 按项目内最长耗时做相对刻度
+      // 有预计耗时 → 按 已花费/预计 占比；无预计耗时 → 没有可比刻度，直接撑满时间条。
+      // （此前按项目内最长耗时打相对刻度，同一项目里较短的会留一截灰色，看起来像「还没做满」）
       spentPct(s) {
         const sp = this.spentMin(s);
         if (sp <= 0) return 0;
         const est = this.estMin(s);
         if (est > 0) return Math.min(100, Math.round(sp / est * 100));
-        return this.maxSpent > 0 ? Math.max(6, Math.round(sp / this.maxSpent * 100)) : 0;
+        return 100;
       },
       // 超出预计耗时：进度条转暖色告警，仅提示不拦截
       isOverEst(s) { const est = this.estMin(s); return est > 0 && this.spentMin(s) > est; },
@@ -21954,6 +22244,8 @@ body.mask-habit-edit .fab { display: none; }
       showTimeBar(s) { return this.spentMin(s) > 0 || this.estMin(s) > 0; },
       // 紧急标识：仅未完成的子任务展示（完成即自动摘除，与数据层 toggleSubDone 清零逻辑一致）
       isEmg(s) { return !!s.isEmergency && !this.$store.isSubComplete(s); },
+      // 已放弃 = 终结态（不计入完成，但同样不该再提示「今天到期 / 剩余 / 已过期」）
+      isAbandonedSub(s) { return !!s && (s.arch_kind === 'abandon' || s.status === '已放弃'); },
       isOverdue(d) { return !!d && d < this.today; },
       // 子任务剩余天数：sub_end - 今天；正=剩余，0=今日到期，负=已过期
       subRemain(s) { if (!s.sub_end) return null; return this.dayDiff(this.today, s.sub_end); },
@@ -22052,8 +22344,9 @@ body.mask-habit-edit .fab { display: none; }
             <div class="psub-span-text" :class="{overdue: isOverdue(s.sub_end)}">📅 {{ spanText(s) }}</div>
           </div>
           <!-- 子任务剩余天数（无 sub_end 不显示；到期红 / 过期灰，复用倒计时配色；日期并入括号）。
-               任务完成后整行隐藏：剩余天数 / 今天到期 / 已过期均为进行时信息，已完成状态不再提醒 -->
-          <div class="psub-cd" v-if="s.sub_end && !isSubComplete(s)">
+               任务完成后整行隐藏：剩余天数 / 今天到期 / 已过期均为进行时信息，已完成状态不再提醒。
+               已放弃（arch_kind='abandon' 或状态=已放弃）/ 已归档同样是终结态，不再提示到期。 -->
+          <div class="psub-cd" v-if="s.sub_end && !isSubComplete(s) && !isAbandonedSub(s)">
             <span v-if="subRemain(s) > 0" class="cd-ok">⏳ 剩余 {{ subRemain(s) }} 天（{{ s.sub_end }}）</span>
             <span v-else-if="subRemain(s) === 0" class="cd-warn">⏰ 今天到期（{{ s.sub_end }}）</span>
             <span v-else class="cd-over">⚠️ 已过期 {{ -subRemain(s) }} 天（{{ s.sub_end }}）</span>
