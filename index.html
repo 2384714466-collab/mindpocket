@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <title>MindPocket</title>
   <!-- 发版标识：每次更新 index.html 后 +1（版本自检脚本据此发现新版本并自动强刷，见文件末尾 versionGuard） -->
-  <meta name="mp-version" content="20261205.6" />
+  <meta name="mp-version" content="20261212.8" />
   <meta name="theme-color" content="#5b6cff" />
   <link rel="manifest" href="./manifest.webmanifest" />
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Ctext y='52' font-size='52'%3E%F0%9F%93%8B%3C/text%3E%3C/svg%3E" />
@@ -1200,6 +1200,14 @@ body.mask-habit-edit .fab { display: none; }
 .proj-status { font-size: 11px; padding: 2px 9px; border-radius: var(--radius-sm); background: #eef0ff; color: var(--primary); }
 .proj-status.finish { background: #e8f6ee; color: #1f9d57; }
 .proj-status.archive { background: #f0f1f6; color: var(--sub); }
+/* 已归档项目（折叠区）：整卡灰置——降饱和 + 浅灰底，与进行中项目明确区分 */
+.arch-block .proj-card .proj-inner { background: #f7f8fa; border-color: #e7e9ee; box-shadow: none; color: #9aa3b2; }
+.arch-block .proj-card .proj-name { color: #8b93a3; }
+.arch-block .proj-card .sub-chip { background: #eceef3; color: #9aa3b2; }
+.arch-block .proj-card .pbar { background: #e6e8ef; }
+.arch-block .proj-card .pbar-fill { background: #c5cad6; }
+.arch-block .proj-card .tbar-fill { background: #c5cad6; }
+.arch-block .proj-card .cd-ok, .arch-block .proj-card .cd-warn, .arch-block .proj-card .cd-over { color: #9aa3b2; }
 .proj-deadline { margin-top: 8px; font-size: 13px; }
 .cd-ok { color: #1f9d57; }
 .cd-warn { color: #e08e0b; font-weight: 600; }
@@ -3280,12 +3288,23 @@ body.mask-habit-edit .fab { display: none; }
     if (t.cycle && !explicitDelay) {
       t.cycle_delay_mode = defaultCycleDelayMode(t.cycle.type, t.cycle_end_mode || '');
     }
-    // 临时任务强制无时间：清除所有日期/周期/提醒字段，保持「无时间待归档」语义
-    if (t.category_id === QUICK_VIEW_ID) {
+    // 临时任务强制无时间：清除所有日期/周期/提醒字段，保持「无时间待归档」语义。
+    // 例外：调用方显式传入了时间配置（设置时间 / 安排）→ 保留时间，并把任务移出「临时任务」分类
+    // （临时任务在 classifyMode 中恒为 quick，带时间也进不了看板/今日，属于不可见状态）；
+    // 此前无此例外，导致在待归档「临时任务」分组里新建并设置时间时，时间被静默清空。
+    const _addHasTime = !!(partial && (
+      partial.execute_date || partial.time_mode ||
+      partial.date_start || partial.date_end ||
+      partial.cycle || (partial.plan_year != null && (partial.plan_month != null || partial.plan_week != null))
+    ));
+    if (t.category_id === QUICK_VIEW_ID && !_addHasTime) {
       t.execute_date = null; t.cycle = null; t.enable_remind = false; t.remind_time = '';
       t.date_mode = 'single'; t.date_start = ''; t.date_end = '';
       t.plan_year = null; t.plan_month = null; t.plan_week = null; t.time_mode = null;
       t.deadline_time = ''; t.remind_option = 'none'; t.add_to_calendar = false;
+    } else if (t.category_id === QUICK_VIEW_ID && _addHasTime) {
+      // 有时间 → 不再是「临时任务」：落到未分类，按时间正常进入今日 / 周月看板
+      t.category_id = null; t.parent_category = ''; t.category = '';
     }
     // 收藏夹任务强制无时间：无法绑定日期 / 周期 / 指定周（与时间选择器无效规则一致）
     if (t.is_collection) {
@@ -3324,15 +3343,23 @@ body.mask-habit-edit .fab { display: none; }
     const oldSched = {}; schedKeys.forEach(k => { oldSched[k] = t[k]; });
     Object.assign(t, patch);
     // 编辑后若标签变为临时任务，强制清除所有时间字段。
-    // 例外：本次就是「安排」操作（显式写入执行日 / 指定周）时不清除 —— 临时任务也可以安排，
-    // 安排键仅在待归档 tab 提供。安排后因带日期自动移出「速看待归档」列表
-    // （getQuickViewTasks 要求 !execute_date），转为正式日程任务，不会重复展示。
-    const _arranging = !!patch && (!!patch.execute_date || !!patch.time_mode);
+    // 例外：本次就是「设置时间 / 安排」操作（显式写入任一时间配置）时不清除 —— 临时任务也可以安排，
+    // 安排键仅在待归档 tab 提供。此前只认 execute_date / time_mode，导致「自定义区间 / 仅年月 / 周期」
+    // 在临时任务下保存时被静默清空（表现为改完时间刷新又变回无时间）。
+    const _arranging = !!patch && (
+      !!patch.execute_date || !!patch.time_mode ||
+      !!patch.date_start || !!patch.date_end ||
+      !!patch.cycle || (patch.plan_year != null && (patch.plan_month != null || patch.plan_week != null))
+    );
     if (t.category_id === QUICK_VIEW_ID && !_arranging) {
       t.execute_date = null; t.cycle = null; t.enable_remind = false; t.remind_time = '';
       t.date_mode = 'single'; t.date_start = ''; t.date_end = '';
       t.plan_year = null; t.plan_month = null; t.plan_week = null; t.time_mode = null;
       t.deadline_time = ''; t.remind_option = 'none'; t.add_to_calendar = false;
+    } else if (t.category_id === QUICK_VIEW_ID && _arranging) {
+      // 已显式设置时间 → 不再是「临时任务」：落到未分类，按时间正常进入今日 / 周月看板
+      // （临时任务在 classifyMode 中恒为 quick，带时间会从速看列表移出却进不了任何看板 → 表现为任务消失）
+      t.category_id = null; t.parent_category = ''; t.category = '';
     }
     // 编辑后若标记为收藏夹任务，强制清除所有时间字段（无法绑定日期 / 周期 / 指定周）
     if (t.is_collection) {
@@ -6000,6 +6027,20 @@ body.mask-habit-edit .fab { display: none; }
     return [archiveDateOf(t)];
   }
 
+  // 归档仓库去重：项目整体归档后，其下子任务不再单独进仓库（项目条目已代表整个项目）。
+  // 只有「项目仍在进行中、子任务被单独滑动归档」时才作为独立条目进入仓库。
+  // 用 revision + 项目数做缓存键：任意落盘（persist→notifyChange）都会让 revision 自增。
+  var _archPidCache = { key: '', set: null };
+  function archivedProjectPidSet() {
+    const rev = state.revision || 0, len = (state.projects || []).length;
+    const key = rev + '|' + len;
+    if (_archPidCache.key !== key || !_archPidCache.set) {
+      const set = {};
+      (state.projects || []).forEach(p => { if (p && p.status === 'archive' && !p.deleted_at) set[p.pid] = true; });
+      _archPidCache = { key: key, set: set };
+    }
+    return _archPidCache.set;
+  }
   // 归档仓库日历点阵：某日归档条目总数（任务 + 习惯 + 项目），统一展示所有类型
   // 按 (日期, today, revision) 记忆化：月视图 31 天各查一次，切 tab 重渲染时 revision 不变直接命中。
   var _acdCache = {};
@@ -6023,9 +6064,11 @@ body.mask-habit-edit .fab { display: none; }
       (t.sub_tasks || []).forEach(s => { if (!isAbandoned(s) && isArchiveRelevant(s) && archiveDatesOf(s).indexOf(date) >= 0) n++; });
     });
     state.habits.forEach(h => { if (h.is_archived && !isAbandoned(h) && archiveDateOf(h) === date) n++; });
-    // 项目子任务：归属日 = 结束日期 sub_end（未填时首次归档自动补为归档当日），与仓库列表口径一致
+    // 项目子任务：归属日 = 结束日期 sub_end（首次归档时补定、撤销不重置 → 撤销再归档不改变归属日）。
+    // 项目已整体归档 → 跳过（避免与项目条目重复计数）
+    const archPids = archivedProjectPidSet();
     (state.project_subs || []).forEach(s => {
-      if (s.is_archived && !s.deleted_at && !isAbandoned(s) && (s.sub_end || s.archived_at) === date) n++;
+      if (s.is_archived && !s.deleted_at && !isAbandoned(s) && !archPids[s.pid] && (s.sub_end || s.archived_at) === date) n++;
     });
     state.projects.forEach(p => { if (p.status === 'archive' && !p.deleted_at && (p.archived_at || '') === date) n++; });
     // 模版归档流水：每完成归档一次计 1（与母本副本状态解耦，重置不清）
@@ -6163,12 +6206,14 @@ body.mask-habit-edit .fab { display: none; }
       getArchivedSubTasks(archCat, textKws).forEach(s => {
         if (!expandCycle(s, 'subtask')) out.push(norm(s, 'subtask', archiveDateOf(s)));
       });
-      // 项目子任务（项目 Tab 内子任务）：滑动归档（已全部完成 / 已放弃）当日进入仓库；
-      // 归属日 = 结束日期 sub_end（未填时首次归档已自动补为归档当日，二者等价）——
-      // 已过期子任务归属到历史结束日期；撤销归档 / 再次归档不改变归属日，
-      // 只有手动修改结束日期才随之调整（与日历点阵 _archivedCountOnDateCore 口径一致）。
+      // 项目子任务（项目 Tab 内子任务）：单独滑动归档（已全部完成 / 已放弃）进入仓库；
+      // 归属日 = 第一次归档时的结束日期 sub_end（未填时首次归档自动补为归档当日）。
+      // 撤销归档 / 再次归档都不改变该归属日（只有手动改结束日期才随之调整）。
+      // 项目已整体归档 → 其下子任务不再重复进入仓库（项目条目已代表），撤销项目归档后自动恢复。
+      const archProjPids = archivedProjectPidSet();
       (state.project_subs || []).forEach(s => {
         if (!s.is_archived || s.deleted_at) return;
+        if (archProjPids[s.pid]) return;
         if (textKws.length && !textKws.every(k => (s.title || '').toLowerCase().includes(k))) return;
         out.push(norm(s, 'project_sub', s.sub_end || s.archived_at));
       });
@@ -6898,21 +6943,77 @@ body.mask-habit-edit .fab { display: none; }
     touch(p);
     persist();
   }
-  function archiveProject(pid) {
-    // 积分联动：项目完结 = 45基础 + 每小时12分加成
-    const totalMin = projectFocusMin(pid);
-    const basePts = 45;
-    const hourlyBonus = Math.floor(totalMin / 60) * 12;
+  // 项目归档：kind='done'（已完成）/ 'abandon'（已放弃）
+  //   · 已完成：只发 45 基础完结积分，卡片显示「已完成」
+  //     不再按项目专注时长加成 —— 专注时长对应的积分已在子任务层（project_sub）逐笔结算过，
+  //     项目完结再按分钟加成会与子任务重复计入（同一段专注被计两次）
+  //   · 已放弃：不发任何积分（不伪造完成奖励，也不倒扣），卡片显示「已放弃」
+  //   两类都只改状态，数据全部保留，可右滑 / 重开撤销。
+  function archiveProject(pid, kind) {
+    const k = (kind === 'abandon') ? 'abandon' : 'done';
     const proj = state.projects.find(p => p.pid === pid);
     const projName = proj ? (proj.name || '未命名') : '';
-    updateProject(pid, { status: 'archive', archived_at: todayStr(), archived_ms: Date.now() });
-    addPoints(basePts + hourlyBonus, 'project_finish',
-      '项目「' + projName + '」完结' + (totalMin > 0 ? ' (专注 ' + totalMin + ' 分钟)' : ''), pid);
+    updateProject(pid, { status: 'archive', arch_kind: k, archived_at: todayStr(), archived_ms: Date.now() });
+    if (k === 'abandon') {
+      // 已放弃：不加许愿/完结积分，子任务完成情况保持原样；清掉上一次「已完成」归档留下的还原快照
+      if (proj) { proj.arch_sub_snapshot = []; touch(proj); persist(); }
+      return;
+    }
+    // 已完成：项目下全部子任务同步标记完成
+    //   · 计数任务进度拉满；状态置「已完成」；补齐开始/结束区间
+    //   · 勾选「进入任务表」的子任务：整段排期（至截止日，不超过今天）补齐已完成记录
+    //   · 归档前未完成的子任务拍快照，撤销归档时按快照还原（已完成子任务不参与还原）
+    const subs = state.project_subs.filter(s => s && s.pid === pid && !s.deleted_at && !s.is_archived);
+    const snapshot = [];
+    subs.forEach(s => {
+      const wasDone = isSubComplete(s);
+      if (!wasDone) {
+        snapshot.push({
+          sid: s.sid,
+          sub_done: !!s.sub_done,
+          done_at: s.done_at || null,
+          status: s.status || '进行中',
+          finished: Number(s.finished) || 0,
+          doneUndone: !!s.doneUndone,
+          auto_done_fill: !!s.auto_done_fill,
+        });
+      }
+      if (s.enableTotal && Number(s.total) > 0) s.finished = Number(s.total);
+      if (!s.sub_done) { s.sub_done = true; s.done_at = Date.now(); }
+      s.doneUndone = false;
+      s.status = SUB_STATUS_DONE;
+      fillSubSpanOnDone(s);
+      fillTaskBoardSpanOnDone(s);
+      linkSubRemindArchive(s.sid, true);   // 「是否提醒」副本同步归档
+      touch(s);
+    });
+    if (proj) { proj.arch_sub_snapshot = snapshot; touch(proj); persist(); }
+    // 完结积分只发基础分：项目专注时长的积分已在子任务层结算，此处不再按分钟重复加成
+    const basePts = 45;
+    addPoints(basePts, 'project_finish', '项目「' + projName + '」完结', pid);
   }
   function reopenProject(pid) {
-    // 积分联动：重开项目，收回完结积分
+    // 积分联动：重开项目，收回完结积分（已放弃的项目没有该笔积分，reversePoints 幂等跳过）
     reversePoints(pid, 'project_finish');
-    updateProject(pid, { status: 'running' });
+    const proj = state.projects.find(p => p.pid === pid);
+    // 已完成归档时自动标记的子任务：按快照还原完成态 / 进度 / 状态，并清掉自动补出的完成回放实例
+    if (proj && Array.isArray(proj.arch_sub_snapshot) && proj.arch_sub_snapshot.length) {
+      proj.arch_sub_snapshot.forEach(sn => {
+        const s = state.project_subs.find(x => x.sid === sn.sid && !x.deleted_at && !x.is_archived);
+        if (!s) return;
+        s.sub_done = !!sn.sub_done;
+        s.done_at = sn.done_at || null;
+        s.status = sn.status || '进行中';
+        s.finished = Number(sn.finished) || 0;
+        s.doneUndone = !!sn.doneUndone;
+        s.auto_done_fill = !!sn.auto_done_fill;
+        purgeDoneReplayInstances(s.sid);
+        linkSubRemindArchive(s.sid, false);
+        touch(s);
+      });
+      proj.arch_sub_snapshot = [];
+    }
+    updateProject(pid, { status: 'running', arch_kind: '' });
   }
   // 级联清理子任务的历史填报数据（物理删除，不可恢复）：
   // ① project_records 填报留痕（含已软删记录）；② taskBoard 打卡实例（任务表中该子任务的每日实例）；
@@ -11802,6 +11903,7 @@ body.mask-habit-edit .fab { display: none; }
       // 失焦 / 回车 / 输入 # 触发；多条空格分隔；支持三级；语法错误原样保留文本不报错
       parseTags() {
         const text = (this.draft.tagInput || '').trim();
+        const _prevCat = this.draft.category_id || null;
         if (!text) { this.draft.parsedTags = []; this.draft.hasLevel3 = false; this.draft.level3Chain = null; return; }
         // 统一委托 Store.parseTagString（手动输入与 AI 自然语言共用，支持三级）
         const r = this.$store.parseTagString(text, this.draft.folderType || 'task');
@@ -11817,7 +11919,14 @@ body.mask-habit-edit .fab { display: none; }
         else if (tripleTokens.length === 1 && !r.hasLevel3) hint = '### 需配合 #一级（或 #一级##二级）才会生成父任务，否则按普通标签处理';
         this.draft.level3Hint = hint;
         // 若标签归入临时任务，自动套用无时间规则：清除所有日期/周期/提醒字段
-        if (this.draft.category_id === this.$store.getQuickViewCatId()) {
+        // 例外①：标签里带 ###父任务 时，是在「把这条归到某个父任务下」做结构化整理，
+        // 不是丢进速看待归档；此时必须保留原有时间 / 周期 / 提醒，否则改归属会顺手清掉时间。
+        // 例外②：本次解析「分类没有变化」——典型场景是在临时任务分组里新建 / 编辑时点「确定」，
+        // 标签输入框失焦触发本方法，分类仍是临时任务；此时不能清空用户刚设好的时间
+        // （此前会静默清空，表现为「设置时间后保存仍无时间 / 刷新回到旧值」）。
+        // 只有用户真正把条目改到「临时任务」（分类发生变化）时才套用无时间规则。
+        const _catChanged = (_prevCat || null) !== (r.category_id || null);
+        if (!r.hasLevel3 && _catChanged && this.draft.category_id === this.$store.getQuickViewCatId()) {
           this.draft.date_mode = ''; this.draft.plan_month = ''; this.draft.execute_date = '';
           this.draft.date_start = ''; this.draft.date_end = '';
           this.draft.enable_remind = false; this.draft.remind_time = '';
@@ -16808,7 +16917,7 @@ body.mask-habit-edit .fab { display: none; }
         if (!this.folderView) return [];
         let list = this.folderScopeTasks.filter(t => !t.category_id && !this.isQuickView(t));
         if (this.folderView === 'collection') list = this.sortProgressTop(list);
-        return list;
+        return this.sortEmergencyTop(list);
       },
       // 未分类（无一级标签）任务中已排期数（与分类口径一致：仅父任务；关闭安排按钮视为已安排）
       folderUncatScheduled() {
@@ -17116,7 +17225,11 @@ body.mask-habit-edit .fab { display: none; }
       folderTasksOf(catId) {
         let list = this.folderScopeTasks.filter(t => t.category_id === catId);
         if (this.folderView === 'collection') list = this.sortProgressTop(list);
-        return list;
+        return this.sortEmergencyTop(list);
+      },
+      // 紧急任务恒置顶（与今日 Tab / 周月看板同口径）：稳定排序，紧急组内与非紧急组内都保持原有手动顺序
+      sortEmergencyTop(list) {
+        return list.slice().sort((a, b) => (b.isEmergency ? 1 : 0) - (a.isEmergency ? 1 : 0));
       },
       // 收藏夹：开启进度记录(progress_info.enable) 的任务排到分组最上面，其余保持原顺序（稳定排序）
       sortProgressTop(list) {
@@ -17930,6 +18043,8 @@ body.mask-habit-edit .fab { display: none; }
         archDragId: null, archStartX: 0, archX: 0, archMoved: false,
         archHintId: null, archHintSide: '',
         archLongTimer: null, archSuppressClick: false,
+        // 归档仓库：撤销项目归档前的二次确认（项目归属日 = 最后一次归档时间，撤销再归档会改日期）
+        archUndoPid: '',
         // 归档仓库：日历格子长按补卡（长按日期 → 打开「归档补卡」表单，以该日为归属日直接建档）
         showBackfillAdd: false, backfillDate: '',
         archCellTimer: null, archCellSuppressClick: false, archCellSX: 0, archCellSY: 0,
@@ -18131,6 +18246,11 @@ body.mask-habit-edit .fab { display: none; }
           return '已筛选 ' + parts[0] + '年' + parseInt(parts[1], 10) + '月 当月归档';
         }
         return '已筛选 ' + d + ' 当天归档';
+      },
+      // 撤销项目归档确认弹窗用的项目名
+      archUndoName() {
+        const p = this.$store.state.projects.find(x => x.pid === this.archUndoPid);
+        return p ? (p.name || '未命名') : '';
       },
 
       // —— 归档仓库 MiniCal 日历点阵 ——
@@ -18501,6 +18621,8 @@ body.mask-habit-edit .fab { display: none; }
         // 因此左滑撤销对其无意义（避免误触发把母本整体撤销）。仅提示，不改动数据。
         if (item._isLedger) { this.showToast('该条为模版归档记录，无撤销'); return; }
         const rid = (item._realId != null) ? item._realId : item._id;
+        // 项目条目：撤销后再次归档会刷新仓库归属日（以最后一次归档时间为准）→ 先二次确认
+        if (item._type === 'project') { this.archUndoPid = rid; this.vibrate(); return; }
         // 任务条目：先尝试按「逐日打卡条目」撤销（周期 / 自定义区间），失败才回退整条撤销。
         // 区间任务此前走 setArchived → undoArchive：区间无 t.cycle、复合键又查不到，
         // 撤销静默失效（副本不回今日 tab、母本执行历史不恢复灰色未完成）。
@@ -18510,7 +18632,15 @@ body.mask-habit-edit .fab { display: none; }
         // 子任务条目携带条目日期（周期/区间子任务在仓库中按「每个已打卡日」展开为多条目）：
         // 传入日期走「按日撤销」——仅撤销该日打卡记录并恢复子任务活跃态，过往日期记录不受影响
         else if (item._type === 'subtask') this.$store.setArchived(item._parentId, rid, false, item._date || '');
-        else if (item._type === 'project') this.$store.reopenProject(rid);
+        this.showToast('已撤销归档');
+        this.vibrate();
+      },
+      // 撤销项目归档：确认后执行
+      confirmArchUndo() {
+        const pid = this.archUndoPid;
+        this.archUndoPid = '';
+        if (!pid) return;
+        this.$store.reopenProject(pid);
         this.showToast('已撤销归档');
         this.vibrate();
       },
@@ -19329,6 +19459,17 @@ body.mask-habit-edit .fab { display: none; }
       <!-- 归档补卡：全局已归档仓库长按日历日期触发（backfillDate=归属日），表单与任务编辑统一 -->
       <TaskAddModal v-if="showBackfillAdd" :backfill-date="backfillDate" @close="showBackfillAdd=false" @saved="onBackfillSaved" />
       <CycleSummaryModal v-if="csTasks.length" :tasks="csTasks" @close="csTasks=[]" />
+      <!-- 撤销项目归档二次确认：项目归属日 = 最后一次归档时间，撤销再归档会刷新仓库日期 -->
+      <div class="chart-confirm" v-if="archUndoPid" @click.self="archUndoPid=''">
+        <div class="idea-choice-box" @click.stop>
+          <div class="idea-choice-title">撤销「{{ archUndoName }}」的归档？</div>
+          <p style="font-size:13px;color:var(--sub);margin:0 0 12px">项目回到进行中；若再次归档，将以新的归档日期计入全局归档库。</p>
+          <div class="modal-actions">
+            <button class="btn ghost" @click="archUndoPid=''">取消</button>
+            <button class="btn primary" @click="confirmArchUndo">确定撤销</button>
+          </div>
+        </div>
+      </div>
       <div class="toast" v-if="toast">{{ toast }}</div>
     </div>`,
   };
@@ -21047,12 +21188,20 @@ body.mask-habit-edit .fab { display: none; }
         toast: '', toastTimer: null,
         // 项目重要等级排序（默认开；按 高度重要 > 一般重要 > 普通 降序）
         importanceSort: true,
+        // 项目左滑归档：待选「已完成 / 已放弃」的 pid（空 = 弹窗关闭）
+        archProjPid: '',
+        // 已归档项目右滑撤销：待二次确认的 pid（空 = 弹窗关闭）
+        undoProjPid: '',
       };
     },
     computed: {
       running() { return this.$store.getProjects('running'); },
       // 已归档模块合并展示「已归档 + 已完成」数据（存储逻辑不变，仅展示合并）
       archived() { return [...this.$store.getProjects('archive'), ...this.$store.getProjects('finish')]; },
+      // 左滑归档弹窗标题用的项目名
+      archProjName() { const p = this.$store.state.projects.find(x => x.pid === this.archProjPid); return p ? (p.name || '未命名') : ''; },
+      // 撤销归档确认弹窗用的项目名
+      undoProjName() { const p = this.$store.state.projects.find(x => x.pid === this.undoProjPid); return p ? (p.name || '未命名') : ''; },
       // 已归档项目（archive + finish）：全部已归档/已完成项目（散落 + 位于已归档文件夹内），扁平列出，不再按文件夹分组
       archivedProjects() {
         try { return (this.archived || []).slice(); }
@@ -21193,12 +21342,6 @@ body.mask-habit-edit .fab { display: none; }
           .sort((a, b) => { const d = rank(b.p) - rank(a.p); return d !== 0 ? d : a.i - b.i; })
           .map(x => x.p);
       },
-      // 当前列表内最大专注总时长（用于项目卡片时间条的相对刻度；无记录则为 0）
-      maxProjFocus() {
-        let m = 0;
-        this.list.forEach(p => { const v = this.projFocusMin(p); if (v > m) m = v; });
-        return m;
-      },
     },
     watch: {
       // 约束③：切换 进行中 / 已归档 Tab 自动清空搜索词（刷新由 data 初始化 '' 保证）
@@ -21289,6 +21432,17 @@ body.mask-habit-edit .fab { display: none; }
       subCount(p) { return this.$store.getSubs(p.pid).length; },
       // 项目累计专注总时长（分钟）
       projFocusMin(p) { return this.$store.projectFocusMin(p.pid); },
+      // 项目时间条占比：项目下子任务「预计耗时」之和 = 目标时长
+      //  · 设了目标 → 已投入 / 目标，封顶 100%
+      //  · 没设目标 → 没有可比刻度，直接撑满（与子任务时间条「无预计耗时即满」口径一致）
+      projTimePct(p) {
+        const sp = this.projFocusMin(p);
+        if (sp <= 0) return 0;
+        let target = 0;
+        (this.$store.getSubs(p.pid) || []).forEach(s => { target += (Number(s.estMin) || 0); });
+        if (target > 0) return Math.min(100, Math.round(sp / target * 100));
+        return 100;
+      },
       // 重要等级文案
       impLabel(p) { return ({ high: '高度重要', important: '一般重要', normal: '普通' }[(p && p.importance) || 'normal']) || '普通'; },
       // 稳定排序：按重要等级降序，同级保持原有顺序
@@ -21452,12 +21606,32 @@ body.mask-habit-edit .fab { display: none; }
       },
       execSwipe(type, id, dir) {
         if (type === 'proj') {
-          if (dir === 'left') { this.$store.archiveProject(id); this.showToast('已归档'); }
-          else { this.$store.reopenProject(id); this.showToast('已撤销归档'); }
+          // 左滑归档：先问「已完成 / 已放弃」——两者数据都保留，区别只在是否发放完结积分与徽标文案
+          if (dir === 'left') { this.archProjPid = id; }
+          // 右滑撤销归档：先弹二次确认（避免误触把已完成项目打回进行中）
+          else { this.undoProjPid = id; }
         } else {
           if (dir === 'left') { this.$store.archiveFolder(id); this.showToast('已归档'); }
           else { this.$store.reopenFolder(id); this.showToast('已撤销归档'); }
         }
+        this.vibrate();
+      },
+      // 项目归档二选一
+      archiveProjAs(kind) {
+        const pid = this.archProjPid;
+        this.archProjPid = '';
+        if (!pid) return;
+        this.$store.archiveProject(pid, kind);
+        this.showToast(kind === 'abandon' ? '已放弃' : '已完成');
+        this.vibrate();
+      },
+      // 已归档项目撤销归档（二次确认后执行）
+      confirmReopenProj() {
+        const pid = this.undoProjPid;
+        this.undoProjPid = '';
+        if (!pid) return;
+        this.$store.reopenProject(pid);
+        this.showToast('已撤销归档');
         this.vibrate();
       },
       vibrate() { try { if (navigator.vibrate) navigator.vibrate(30); } catch (e) {} },
@@ -21593,14 +21767,14 @@ body.mask-habit-edit .fab { display: none; }
                   <div class="proj-inner" :class="{dragging: drag.id===p.pid && drag.moved}" :style="{transform: 'translateX('+cardX(p.pid)+'px)'}">
                     <div class="proj-top">
                       <div class="proj-name">{{ p.name }}<span v-if="emgCount(p)" class="tag emergency">🚨 紧急 {{ emgCount(p) }}</span> <span class="imp-tag" v-if="p.importance && p.importance!=='normal'">🔥 {{ impLabel(p) }}</span></div>
-                      <span class="proj-status" :class="p.status" v-if="p.status!=='running'">{{ p.status==='finish'?'已完成':'已归档' }}</span>
+                      <span class="proj-status" :class="p.status==='archive' && p.arch_kind==='abandon' ? 'archive' : 'finish'" v-if="p.status!=='running'">{{ p.status==='archive' && p.arch_kind==='abandon' ? '已放弃' : '已完成' }}</span>
                     </div>
                     <div class="proj-tags" v-if="(p.tags||[]).length">
                       <span class="ptag" v-for="(t,i) in p.tags" :key="'t'+i">{{ t }}</span>
                     </div>
                     <!-- 项目累计专注时长整体时间条（无专注记录时隐藏） -->
                     <div class="proj-time" v-if="projFocusMin(p) > 0">
-                      <div class="tbar"><div class="tbar-fill" :style="{width: (maxProjFocus ? Math.round(projFocusMin(p)/maxProjFocus*100) : 0) + '%'}"></div></div>
+                      <div class="tbar"><div class="tbar-fill" :style="{width: projTimePct(p) + '%'}"></div></div>
                       <span class="tval">⏱ {{ $store.fmtSpent(projFocusMin(p)) }}</span>
                     </div>
                     
@@ -21619,7 +21793,7 @@ body.mask-habit-edit .fab { display: none; }
               <div class="proj-inner" :class="{dragging: drag.id===p.pid && drag.moved}" :style="{transform: 'translateX('+cardX(p.pid)+'px)'}">
                 <div class="proj-top">
                   <div class="proj-name">{{ p.name }} <span class="imp-tag" v-if="p.importance && p.importance!=='normal'">🔥 {{ impLabel(p) }}</span></div>
-                  <span class="proj-status" :class="p.status" v-if="p.status!=='running'">{{ p.status==='finish'?'已完成':'已归档' }}</span>
+                  <span class="proj-status" :class="p.status==='archive' && p.arch_kind==='abandon' ? 'archive' : 'finish'" v-if="p.status!=='running'">{{ p.status==='archive' && p.arch_kind==='abandon' ? '已放弃' : '已完成' }}</span>
                 </div>
                 <div class="proj-deadline" v-if="p.deadline">
                   <span v-if="countdown(p) > 0" class="cd-ok">⏳ 剩余 {{ countdown(p) }} 天</span>
@@ -21639,7 +21813,7 @@ body.mask-habit-edit .fab { display: none; }
                 </div>
                 <!-- 项目累计专注时长整体时间条（无专注记录时隐藏） -->
                 <div class="proj-time" v-if="projFocusMin(p) > 0">
-                  <div class="tbar"><div class="tbar-fill" :style="{width: (maxProjFocus ? Math.round(projFocusMin(p)/maxProjFocus*100) : 0) + '%'}"></div></div>
+                  <div class="tbar"><div class="tbar-fill" :style="{width: projTimePct(p) + '%'}"></div></div>
                   <span class="tval">⏱ {{ $store.fmtSpent(projFocusMin(p)) }}</span>
                 </div>
                 
@@ -21662,7 +21836,7 @@ body.mask-habit-edit .fab { display: none; }
           <div class="proj-inner" :class="{dragging: drag.id===p.pid && drag.moved}" :style="{transform: 'translateX('+cardX(p.pid)+'px)'}">
             <div class="proj-top">
               <div class="proj-name">{{ p.name }}<span v-if="emgCount(p)" class="tag emergency">🚨 紧急 {{ emgCount(p) }}</span> <span class="imp-tag" v-if="p.importance && p.importance!=='normal'">🔥 {{ impLabel(p) }}</span></div>
-              <span class="proj-status" :class="p.status" v-if="p.status!=='running'">{{ p.status==='finish'?'已完成':'已归档' }}</span>
+              <span class="proj-status" :class="p.status==='archive' && p.arch_kind==='abandon' ? 'archive' : 'finish'" v-if="p.status!=='running'">{{ p.status==='archive' && p.arch_kind==='abandon' ? '已放弃' : '已完成' }}</span>
             </div>
             <div class="proj-deadline" v-if="p.deadline">
               <span v-if="countdown(p) > 0" class="cd-ok">⏳ 剩余 {{ countdown(p) }} 天</span>
@@ -21682,7 +21856,7 @@ body.mask-habit-edit .fab { display: none; }
                 </div>
                 <!-- 项目累计专注时长整体时间条（无专注记录时隐藏） -->
                 <div class="proj-time" v-if="projFocusMin(p) > 0">
-                  <div class="tbar"><div class="tbar-fill" :style="{width: (maxProjFocus ? Math.round(projFocusMin(p)/maxProjFocus*100) : 0) + '%'}"></div></div>
+                  <div class="tbar"><div class="tbar-fill" :style="{width: projTimePct(p) + '%'}"></div></div>
                   <span class="tval">⏱ {{ $store.fmtSpent(projFocusMin(p)) }}</span>
                 </div>
                 
@@ -21705,7 +21879,7 @@ body.mask-habit-edit .fab { display: none; }
             <div class="proj-inner" :class="{dragging: drag.id===p.pid && drag.moved}" :style="{transform: 'translateX('+cardX(p.pid)+'px)'}">
               <div class="proj-top">
                 <div class="proj-name">{{ p.name }}<span v-if="emgCount(p)" class="tag emergency">🚨 紧急 {{ emgCount(p) }}</span> <span class="imp-tag" v-if="p.importance && p.importance!=='normal'">🔥 {{ impLabel(p) }}</span></div>
-                <span class="proj-status" :class="p.status" v-if="p.status!=='running'">{{ p.status==='finish'?'已完成':'已归档' }}</span>
+                <span class="proj-status" :class="p.status==='archive' && p.arch_kind==='abandon' ? 'archive' : 'finish'" v-if="p.status!=='running'">{{ p.status==='archive' && p.arch_kind==='abandon' ? '已放弃' : '已完成' }}</span>
               </div>
               <div class="proj-deadline" v-if="p.deadline">
                 <span v-if="countdown(p) > 0" class="cd-ok">⏳ 剩余 {{ countdown(p) }} 天</span>
@@ -21724,7 +21898,7 @@ body.mask-habit-edit .fab { display: none; }
                 <span class="sub-more" v-if="subCount(p) > 3">+{{ subCount(p)-3 }}</span>
               </div>
               <div class="proj-time" v-if="projFocusMin(p) > 0">
-                <div class="tbar"><div class="tbar-fill" :style="{width: (maxProjFocus ? Math.round(projFocusMin(p)/maxProjFocus*100) : 0) + '%'}"></div></div>
+                <div class="tbar"><div class="tbar-fill" :style="{width: projTimePct(p) + '%'}"></div></div>
                 <span class="tval">⏱ {{ $store.fmtSpent(projFocusMin(p)) }}</span>
               </div>
             </div>
@@ -21741,7 +21915,7 @@ body.mask-habit-edit .fab { display: none; }
             <div class="proj-inner">
               <div class="proj-top">
                 <div class="proj-name">{{ r.p.name }}<span v-if="emgCount(r.p)" class="tag emergency">🚨 紧急 {{ emgCount(r.p) }}</span> <span class="imp-tag" v-if="r.p.importance && r.p.importance!=='normal'">🔥 {{ impLabel(r.p) }}</span></div>
-                <span class="proj-status" :class="r.p.status" v-if="r.p.status!=='running'">{{ r.p.status==='finish'?'已完成':'已归档' }}</span>
+                <span class="proj-status" :class="r.p.status==='archive' && r.p.arch_kind==='abandon' ? 'archive' : 'finish'" v-if="r.p.status!=='running'">{{ r.p.status==='archive' && r.p.arch_kind==='abandon' ? '已放弃' : '已完成' }}</span>
               </div>
               <div class="proj-deadline" v-if="r.p.deadline">
                 <span v-if="countdown(r.p) > 0" class="cd-ok">⏳ 剩余 {{ countdown(r.p) }} 天</span>
@@ -21757,7 +21931,7 @@ body.mask-habit-edit .fab { display: none; }
               </div>
               <!-- 项目累计专注时长整体时间条（无专注记录时隐藏） -->
               <div class="proj-time" v-if="projFocusMin(r.p) > 0">
-                <div class="tbar"><div class="tbar-fill" :style="{width: (maxProjFocus ? Math.round(projFocusMin(r.p)/maxProjFocus*100) : 0) + '%'}"></div></div>
+                <div class="tbar"><div class="tbar-fill" :style="{width: projTimePct(r.p) + '%'}"></div></div>
                 <span class="tval">⏱ {{ $store.fmtSpent(projFocusMin(r.p)) }}</span>
               </div>
               
@@ -21814,6 +21988,29 @@ body.mask-habit-edit .fab { display: none; }
           <div class="modal-actions">
             <button class="btn ghost" @click="delFid=''">取消</button>
             <button class="btn danger" @click="confirmDeleteFolder">确定删除</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 项目左滑归档：已完成 / 已放弃 二选一（数据都保留；放弃不发完结积分） -->
+      <div class="chart-confirm" v-if="archProjPid" @click.self="archProjPid=''">
+        <div class="idea-choice-box" @click.stop>
+          <div class="idea-choice-title">归档项目「{{ archProjName }}」</div>
+          <p style="font-size:13px;color:var(--sub);margin:0 0 12px">已完成会结算完结积分；已放弃不发积分，数据都保留。</p>
+          <button class="choice-btn" @click="archiveProjAs('done')">✅ 已完成</button>
+          <button class="choice-btn alt" @click="archiveProjAs('abandon')">🚫 已放弃</button>
+          <button class="choice-cancel" @click="archProjPid=''">取消</button>
+        </div>
+      </div>
+
+      <!-- 已归档项目右滑撤销：二次确认（避免误触把已完成项目打回进行中） -->
+      <div class="chart-confirm" v-if="undoProjPid" @click.self="undoProjPid=''">
+        <div class="idea-choice-box" @click.stop>
+          <div class="idea-choice-title">撤销「{{ undoProjName }}」的归档？</div>
+          <p style="font-size:13px;color:var(--sub);margin:0 0 12px">项目将回到进行中；已完成归档时自动标记的子任务会一并还原。</p>
+          <div class="modal-actions">
+            <button class="btn ghost" @click="undoProjPid=''">取消</button>
+            <button class="btn primary" @click="confirmReopenProj">确定撤销</button>
           </div>
         </div>
       </div>
@@ -22220,7 +22417,7 @@ body.mask-habit-edit .fab { display: none; }
       delIdea(i) { this.confirmDelIdea = i; },
       confirmDeleteIdea() { if (this.confirmDelIdea) { this.$store.removeIdea(this.confirmDelIdea.idea_id); this.confirmDelIdea = null; } },
       doArchive() { this.confirmArchiveProj = true; },
-      confirmArchiveProject() { this.$store.archiveProject(this.pid); this.confirmArchiveProj = false; },
+      confirmArchiveProject(kind) { this.$store.archiveProject(this.pid, kind || 'done'); this.confirmArchiveProj = false; },
       subPct(s) { return this.$store.subProgress(s); },
       isSubComplete(s) { return this.$store.isSubComplete(s); },
       toggleDone(s) { this.$store.toggleSubDone(s.sid); },
@@ -22473,15 +22670,14 @@ body.mask-habit-edit .fab { display: none; }
           </div>
         </div>
       </div>
-      <!-- 归档项目二次确认（居中圆角样式） -->
+      <!-- 归档项目：已完成 / 已放弃 二选一（数据都保留；放弃不发完结积分） -->
       <div class="chart-confirm" v-if="confirmArchiveProj" @click.self="confirmArchiveProj=false">
         <div class="idea-choice-box" @click.stop>
-          <div class="idea-choice-title">确定要归档该项目？</div>
-          <p style="font-size:13px;color:var(--sub);margin:0 0 12px">数据将保留</p>
-          <div class="modal-actions">
-            <button class="btn ghost" @click="confirmArchiveProj=false">取消</button>
-            <button class="btn primary" @click="confirmArchiveProject">确定归档</button>
-          </div>
+          <div class="idea-choice-title">归档项目「{{ project ? project.name : '' }}」</div>
+          <p style="font-size:13px;color:var(--sub);margin:0 0 12px">已完成会结算完结积分；已放弃不发积分，数据都保留。</p>
+          <button class="choice-btn" @click="confirmArchiveProject('done')">✅ 已完成</button>
+          <button class="choice-btn alt" @click="confirmArchiveProject('abandon')">🚫 已放弃</button>
+          <button class="choice-cancel" @click="confirmArchiveProj=false">取消</button>
         </div>
       </div>
     </div>`,
