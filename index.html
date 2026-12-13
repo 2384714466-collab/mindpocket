@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <title>MindPocket</title>
   <!-- 发版标识：每次更新 index.html 后 +1（版本自检脚本据此发现新版本并自动强刷，见文件末尾 versionGuard） -->
-  <meta name="mp-version" content="20261212.8" />
+  <meta name="mp-version" content="20261213.1" />
   <meta name="theme-color" content="#5b6cff" />
   <link rel="manifest" href="./manifest.webmanifest" />
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Ctext y='52' font-size='52'%3E%F0%9F%93%8B%3C/text%3E%3C/svg%3E" />
@@ -1207,11 +1207,13 @@ body.mask-habit-edit .fab { display: none; }
 .arch-block .proj-card .pbar { background: #e6e8ef; }
 .arch-block .proj-card .pbar-fill { background: #c5cad6; }
 .arch-block .proj-card .tbar-fill { background: #c5cad6; }
-.arch-block .proj-card .cd-ok, .arch-block .proj-card .cd-warn, .arch-block .proj-card .cd-over { color: #9aa3b2; }
+.arch-block .proj-card .cd-ok, .arch-block .proj-card .cd-warn, .arch-block .proj-card .cd-over, .arch-block .proj-card .cd-arch { color: #9aa3b2; }
 .proj-deadline { margin-top: 8px; font-size: 13px; }
 .cd-ok { color: #1f9d57; }
 .cd-warn { color: #e08e0b; font-weight: 600; }
 .cd-over { color: #e8862b; font-weight: 600; }
+/* 已归档 / 已完成项目：截止日已失去「倒计时」意义，只平铺展示截止日期，不再提示剩余 / 已过期 */
+.cd-arch { color: var(--sub); font-weight: normal; }
 .proj-progress { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
 .pbar { flex: 1; background: #eef0f5; border-radius: var(--radius-sm); height: 8px; overflow: hidden; }
 .pbar-fill { height: 100%; background: linear-gradient(90deg, #6a7bff, #8a5bff); border-radius: var(--radius-sm); transition: width .25s ease; }
@@ -6949,45 +6951,23 @@ body.mask-habit-edit .fab { display: none; }
   //     项目完结再按分钟加成会与子任务重复计入（同一段专注被计两次）
   //   · 已放弃：不发任何积分（不伪造完成奖励，也不倒扣），卡片显示「已放弃」
   //   两类都只改状态，数据全部保留，可右滑 / 重开撤销。
+  //
+  // 「已完成」不再代用户勾选子任务（[20261212.9]）：
+  //   项目完结是项目的终结，不等于每个子任务都做完；历史任务表里原本未勾选的记录必须保持原样，
+  //   否则回看昨天/前天会凭空多出一片「已完成」。归档只标记项目结束，并把归档当日作为「结束日期」——
+  //   任务表在结束日期之后的日期不再展示该项目下的子任务（自动消失），
+  //   结束日期当天及更早的实例（含未勾选项、耗时、填报留痕）一律不动。
   function archiveProject(pid, kind) {
     const k = (kind === 'abandon') ? 'abandon' : 'done';
     const proj = state.projects.find(p => p.pid === pid);
     const projName = proj ? (proj.name || '未命名') : '';
-    updateProject(pid, { status: 'archive', arch_kind: k, archived_at: todayStr(), archived_ms: Date.now() });
-    if (k === 'abandon') {
-      // 已放弃：不加许愿/完结积分，子任务完成情况保持原样；清掉上一次「已完成」归档留下的还原快照
-      if (proj) { proj.arch_sub_snapshot = []; touch(proj); persist(); }
-      return;
-    }
-    // 已完成：项目下全部子任务同步标记完成
-    //   · 计数任务进度拉满；状态置「已完成」；补齐开始/结束区间
-    //   · 勾选「进入任务表」的子任务：整段排期（至截止日，不超过今天）补齐已完成记录
-    //   · 归档前未完成的子任务拍快照，撤销归档时按快照还原（已完成子任务不参与还原）
-    const subs = state.project_subs.filter(s => s && s.pid === pid && !s.deleted_at && !s.is_archived);
-    const snapshot = [];
-    subs.forEach(s => {
-      const wasDone = isSubComplete(s);
-      if (!wasDone) {
-        snapshot.push({
-          sid: s.sid,
-          sub_done: !!s.sub_done,
-          done_at: s.done_at || null,
-          status: s.status || '进行中',
-          finished: Number(s.finished) || 0,
-          doneUndone: !!s.doneUndone,
-          auto_done_fill: !!s.auto_done_fill,
-        });
-      }
-      if (s.enableTotal && Number(s.total) > 0) s.finished = Number(s.total);
-      if (!s.sub_done) { s.sub_done = true; s.done_at = Date.now(); }
-      s.doneUndone = false;
-      s.status = SUB_STATUS_DONE;
-      fillSubSpanOnDone(s);
-      fillTaskBoardSpanOnDone(s);
-      linkSubRemindArchive(s.sid, true);   // 「是否提醒」副本同步归档
-      touch(s);
+    updateProject(pid, {
+      status: 'archive', arch_kind: k, archived_at: todayStr(), archived_ms: Date.now(),
+      arch_sub_snapshot: [],   // 不再快照子任务完成态（新口径根本不改它），同时清掉旧版遗留快照
     });
-    if (proj) { proj.arch_sub_snapshot = snapshot; touch(proj); persist(); }
+    if (k === 'abandon') return;
+    // 已完成：结束日期 = 归档当日（archived_at）。任务表展示截止逻辑见 projBoardCutMap，
+    // 由 getTaskBoardInstances / ensureTaskBoardInstances 统一守卫，不在这里改子任务与历史实例。
     // 完结积分只发基础分：项目专注时长的积分已在子任务层结算，此处不再按分钟重复加成
     const basePts = 45;
     addPoints(basePts, 'project_finish', '项目「' + projName + '」完结', pid);
@@ -6996,7 +6976,8 @@ body.mask-habit-edit .fab { display: none; }
     // 积分联动：重开项目，收回完结积分（已放弃的项目没有该笔积分，reversePoints 幂等跳过）
     reversePoints(pid, 'project_finish');
     const proj = state.projects.find(p => p.pid === pid);
-    // 已完成归档时自动标记的子任务：按快照还原完成态 / 进度 / 状态，并清掉自动补出的完成回放实例
+    // 旧版数据兼容：旧版归档「已完成」会把子任务代勾完成并留下快照。
+    // 新口径归档不改子任务（快照恒为空），这里只兜底还原旧数据残留的快照。
     if (proj && Array.isArray(proj.arch_sub_snapshot) && proj.arch_sub_snapshot.length) {
       proj.arch_sub_snapshot.forEach(sn => {
         const s = state.project_subs.find(x => x.sid === sn.sid && !x.deleted_at && !x.is_archived);
@@ -7280,6 +7261,17 @@ body.mask-habit-edit .fab { display: none; }
     state.tasks.forEach(t => { if (t.is_sub_remind_copy && t.source_sub_sid === sid) t.source_pid = targetPid; });
     persist();
   }
+  // 已完成项目的「任务表结束日期」= 归档当日（archived_at）。
+  // 结束日期之后的日期不再展示该项目下的子任务（项目已终结，不再按日排期；自动消失）；
+  // 结束日期当天及更早的实例（未勾选项 / 耗时 / 填报留痕）原样保留，不改任何历史记录。
+  // 返回 pid → 结束日期；进行中 / 已放弃 / 旧数据缺归档日的项目不进入映射（不受限）。
+  function projBoardCutMap() {
+    const m = {};
+    (state.projects || []).forEach(p => {
+      if (p && p.pid && p.status === 'archive' && p.arch_kind !== 'abandon' && p.archived_at) m[p.pid] = p.archived_at;
+    });
+    return m;
+  }
   // —— 任务表：子任务每日打卡实例 ——
   // 生成某日实例（幂等）：对「进入任务表 + 未软删」的母本子任务，在 (sid, date) 维度去重生成实例。
   // 未完成 → 生成未勾选打卡项；已完成/已归档（非「已放弃」）→ 为过去的日期回放一条「已完成」记录，
@@ -7293,6 +7285,7 @@ body.mask-habit-edit .fab { display: none; }
     const tb = state.taskBoard || (state.taskBoard = { instances: [] });
     const have = {};
     tb.instances.forEach(it => { have[it.sid + '|' + it.date] = true; });
+    const cutMap = projBoardCutMap();
     let added = 0;   // 本次实际新增的实例数
     state.project_subs.forEach(s => {
       if (s.deleted_at) return;
@@ -7300,6 +7293,8 @@ body.mask-habit-edit .fab { display: none; }
       // 让没开目标计划的子任务在待办完成当日也能进入任务表；实例打 autoRemind 标记，撤销完成时据此精准回滚。
       const autoBoard = !!s.remindBoardAuto;
       if (!s.inTaskBoard || (!s.enableTotal && !autoBoard)) return;
+      // 项目已完成：结束日期（归档当日）之后不再生成 —— 归档不代勾子任务，也不在往后的日期留条目
+      if (cutMap[s.pid] && date > cutMap[s.pid]) return;
       // 日期范围守卫（完成当日 forceSid 豁免）：未填的一侧不设限
       if (forceSid !== s.sid) {
         if (s.sub_start && date < s.sub_start) return;          // 早于开始日不生成
@@ -7439,10 +7434,15 @@ body.mask-habit-edit .fab { display: none; }
     const isToday = !includeInactive && (date === todayStr());
     const bySid = {};
     if (!includeInactive) (state.project_subs || []).forEach(s => { bySid[s.sid] = s; });
+    const cutMap = includeInactive ? null : projBoardCutMap();
     const list = (tb.instances || []).filter(it => {
       if (!it || it.date !== date) return false;
       if (includeInactive) return true;                  // 内部链路：全量
       const s = bySid[it.sid];
+      // 项目已完成（结束日期 = 归档当日）：结束日期之后的日期不再展示其子任务。
+      // 只收敛展示，不删数据、不改历史 —— 结束日期及更早的记录保持原样。
+      const cut = cutMap[it.pid || (s && s.pid) || ''];
+      if (cut && date > cut) return false;
       if (isToday) {
         if (!s || s.deleted_at) return false;            // 母本已删除
         // 完成回放（排期区间内的已完成记录）：今天也保留，且排在已完成段。
@@ -8643,6 +8643,31 @@ body.mask-habit-edit .fab { display: none; }
       if (s.done_at === undefined) { s.done_at = s.sub_done ? (s.last_modified_at || Date.now()) : null; changed = true; }
       // 项目子任务紧急标记：旧数据补齐
       if (s.isEmergency === undefined) { s.isEmergency = false; changed = true; }
+    });
+    // 旧版「项目归档→自动勾选子任务」回迁（一次性，幂等）：
+    //   归档已完成现在只结束项目、不代勾子任务；旧版归档时写下的 arch_sub_snapshot 正是
+    //   被自动置完成的那批子任务。这里按快照还原它们的完成态/进度/状态，并收回当时补出的
+    //   完成回放实例（用户后来真实勾选/计时/填报过的实例不会被误删）。
+    //   还原后清空快照 —— 此后归档不再产生快照，重开项目也不会再动子任务。
+    state.projects.forEach(p => {
+      if (!p || p.status !== 'archive' || p.arch_kind === 'abandon') return;
+      if (!Array.isArray(p.arch_sub_snapshot) || !p.arch_sub_snapshot.length) return;
+      p.arch_sub_snapshot.forEach(sn => {
+        if (!sn || !sn.sid) return;
+        const s = state.project_subs.find(x => x && x.sid === sn.sid && !x.deleted_at && !x.is_archived);
+        if (!s) return;
+        s.sub_done = !!sn.sub_done;
+        s.done_at = sn.done_at || null;
+        s.status = sn.status || '进行中';
+        s.finished = Number(sn.finished) || 0;
+        s.doneUndone = !!sn.doneUndone;
+        s.auto_done_fill = !!sn.auto_done_fill;
+        purgeDoneReplayInstances(s.sid);
+        linkSubRemindArchive(s.sid, false);
+        touch(s);
+      });
+      p.arch_sub_snapshot = [];
+      changed = true;
     });
     // 项目填报留痕：旧记录补齐花费时间字段（默认 0，不影响既有完成量统计）
     state.project_records.forEach(r => {
@@ -21796,7 +21821,8 @@ body.mask-habit-edit .fab { display: none; }
                   <span class="proj-status" :class="p.status==='archive' && p.arch_kind==='abandon' ? 'archive' : 'finish'" v-if="p.status!=='running'">{{ p.status==='archive' && p.arch_kind==='abandon' ? '已放弃' : '已完成' }}</span>
                 </div>
                 <div class="proj-deadline" v-if="p.deadline">
-                  <span v-if="countdown(p) > 0" class="cd-ok">⏳ 剩余 {{ countdown(p) }} 天</span>
+                  <span v-if="p.status !== 'running'" class="cd-arch">📅 截止 {{ p.deadline }}</span>
+                  <span v-else-if="countdown(p) > 0" class="cd-ok">⏳ 剩余 {{ countdown(p) }} 天</span>
                   <span v-else-if="countdown(p) === 0" class="cd-warn">⏰ 今天到期</span>
                   <span v-else class="cd-over">⚠️ 已过期 {{ -countdown(p) }} 天</span>
                 </div>
@@ -21839,7 +21865,8 @@ body.mask-habit-edit .fab { display: none; }
               <span class="proj-status" :class="p.status==='archive' && p.arch_kind==='abandon' ? 'archive' : 'finish'" v-if="p.status!=='running'">{{ p.status==='archive' && p.arch_kind==='abandon' ? '已放弃' : '已完成' }}</span>
             </div>
             <div class="proj-deadline" v-if="p.deadline">
-              <span v-if="countdown(p) > 0" class="cd-ok">⏳ 剩余 {{ countdown(p) }} 天</span>
+              <span v-if="p.status !== 'running'" class="cd-arch">📅 截止 {{ p.deadline }}</span>
+              <span v-else-if="countdown(p) > 0" class="cd-ok">⏳ 剩余 {{ countdown(p) }} 天</span>
               <span v-else-if="countdown(p) === 0" class="cd-warn">⏰ 今天到期</span>
               <span v-else class="cd-over">⚠️ 已过期 {{ -countdown(p) }} 天</span>
             </div>
@@ -21882,7 +21909,8 @@ body.mask-habit-edit .fab { display: none; }
                 <span class="proj-status" :class="p.status==='archive' && p.arch_kind==='abandon' ? 'archive' : 'finish'" v-if="p.status!=='running'">{{ p.status==='archive' && p.arch_kind==='abandon' ? '已放弃' : '已完成' }}</span>
               </div>
               <div class="proj-deadline" v-if="p.deadline">
-                <span v-if="countdown(p) > 0" class="cd-ok">⏳ 剩余 {{ countdown(p) }} 天</span>
+                <span v-if="p.status !== 'running'" class="cd-arch">📅 截止 {{ p.deadline }}</span>
+                <span v-else-if="countdown(p) > 0" class="cd-ok">⏳ 剩余 {{ countdown(p) }} 天</span>
                 <span v-else-if="countdown(p) === 0" class="cd-warn">⏰ 今天到期</span>
                 <span v-else class="cd-over">⚠️ 已过期 {{ -countdown(p) }} 天</span>
               </div>
@@ -21918,7 +21946,8 @@ body.mask-habit-edit .fab { display: none; }
                 <span class="proj-status" :class="r.p.status==='archive' && r.p.arch_kind==='abandon' ? 'archive' : 'finish'" v-if="r.p.status!=='running'">{{ r.p.status==='archive' && r.p.arch_kind==='abandon' ? '已放弃' : '已完成' }}</span>
               </div>
               <div class="proj-deadline" v-if="r.p.deadline">
-                <span v-if="countdown(r.p) > 0" class="cd-ok">⏳ 剩余 {{ countdown(r.p) }} 天</span>
+                <span v-if="r.p.status !== 'running'" class="cd-arch">📅 截止 {{ r.p.deadline }}</span>
+                <span v-else-if="countdown(r.p) > 0" class="cd-ok">⏳ 剩余 {{ countdown(r.p) }} 天</span>
                 <span v-else-if="countdown(r.p) === 0" class="cd-warn">⏰ 今天到期</span>
                 <span v-else class="cd-over">⚠️ 已过期 {{ -countdown(r.p) }} 天</span>
               </div>
@@ -22492,7 +22521,8 @@ body.mask-habit-edit .fab { display: none; }
 
       <div class="proj-meta" v-if="project">
         <div class="meta-cd" v-if="project.deadline">
-          <span v-if="countdown > 0" class="cd-ok">⏳ 剩余 {{ countdown }} 天（{{ project.deadline }}）</span>
+          <span v-if="project.status !== 'running'" class="cd-arch">📅 截止 {{ project.deadline }}</span>
+          <span v-else-if="countdown > 0" class="cd-ok">⏳ 剩余 {{ countdown }} 天（{{ project.deadline }}）</span>
           <span v-else-if="countdown === 0" class="cd-warn">⏰ 今天到期（{{ project.deadline }}）</span>
           <span v-else class="cd-over">⚠️ 已过期 {{ -countdown }} 天（{{ project.deadline }}）</span>
         </div>
