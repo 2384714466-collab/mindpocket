@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <title>MindPocket</title>
   <!-- 发版标识：每次更新 index.html 后 +1（版本自检脚本据此发现新版本并自动强刷，见文件末尾 versionGuard） -->
-  <meta name="mp-version" content="20261213.4" />
+  <meta name="mp-version" content="20261213.6" />
   <meta name="theme-color" content="#5b6cff" />
   <link rel="manifest" href="./manifest.webmanifest" />
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Ctext y='52' font-size='52'%3E%F0%9F%93%8B%3C/text%3E%3C/svg%3E" />
@@ -11885,16 +11885,25 @@ body.mask-habit-edit .fab { display: none; }
           this.draft.progress_info.media_type = mem || '章';
         }
       },
-      // 切换三种日期类型（再次点击当前类型则取消，回到「未设置」）；清理互斥字段，并清空周期（二选一）
+      // 切换日期类型（再次点击当前类型则取消，回到「未设置」）；清理互斥字段，并清空周期（二选一）
+      // 年月日 ↔ 自定义区间 互切时继承日期（[20261213.6]）：
+      //   · 年月日 2027-01-01 → 自定义区间：开始日期自动填 2027-01-01（结束日期留给用户）
+      //   · 自定义区间 [2027-01-01, …] → 年月日：执行日期自动填区间的开始日期
+      // 只在目标字段为空时继承，不覆盖用户已填内容；清空动作放在继承之后。
       setDateType(type) {
-        if (this.draft.date_mode === type) { this.draft.date_mode = ''; if (type === 'week') this.draft.week_offset = null; return; }
-        this.draft.date_mode = type;
-        this.draft.cycle = null; // 二选一：选日期清空周期
+        const d = this.draft;
+        if (d.date_mode === type) { d.date_mode = ''; if (type === 'week') d.week_offset = null; return; }
+        // 单点日期 → 区间开始日
+        if (type === 'range' && !d.date_start && d.execute_date) d.date_start = d.execute_date;
+        // 区间开始日 → 单点日期
+        if (type === 'day' && !d.execute_date && d.date_start) d.execute_date = d.date_start;
+        d.date_mode = type;
+        d.cycle = null; // 二选一：选日期清空周期
         this.timeTab = 'date';
-        if (type !== 'month') this.draft.plan_month = '';
-        if (type !== 'day') this.draft.execute_date = '';
-        if (type !== 'range') { this.draft.date_start = ''; this.draft.date_end = ''; }
-        if (type === 'week') this.draft.week_offset = (this.draft.week_offset == null ? 0 : this.draft.week_offset);
+        if (type !== 'month') d.plan_month = '';
+        if (type !== 'day') d.execute_date = '';
+        if (type !== 'range') { d.date_start = ''; d.date_end = ''; }
+        if (type === 'week') d.week_offset = (d.week_offset == null ? 0 : d.week_offset);
       },
       // 指定周：选择归属周（本周/下周/下下周），不绑定具体日期
       setWeekOffset(o) {
@@ -12510,25 +12519,33 @@ body.mask-habit-edit .fab { display: none; }
         // 补位扩展（extend）：过去未打卡的发生日标「已过期」灰显（与 annotateCycleDates 同口径）
         const dmode = eff.cycle_delay_mode || this.$store.defaultCycleDelayMode(eff.cycle && eff.cycle.type, eff.cycle_end_mode);
         const td = U.todayStr();
-        // 完成判定同时匹配 execute_date 与原发生日（与 annotateCycleDates / 主任务 execHistory 一致）
-        // 显示口径：延期完成条目展示「真实完成日」（与主任务执行历史 / 归档仓库归属口径一致）
+        // 与主任务 execHistory 同口径（[20261213.5]）：一天一格，只认「记录在本日」的那条，
+        // 延期完成标在漏做那天，真实完成日不占用当天格子。
         const isRange = !!(s.date_mode === 'range' && s.date_start);
         return dates.map(ds => {
-          // 区间任务：漏卡日后延期补上 → 原日期（21）标「已过期」，完成记在真实完成日（22 标「延期完成」）。
-          // 周期任务维持原口径（完成判定同时匹配 execute_date 与 real_done）。
-          const is_archived = isRange
-            ? hist.some(h => h.is_archived && ((h.real_done === ds) || (h.execute_date === ds && !h.overdue)))
-            : hist.some(h => h.is_archived && (h.execute_date === ds || h.real_done === ds));
+          if (isRange) {
+            const hits = hist.filter(h => h && h.execute_date === ds && h.is_archived);
+            const abandoned = hits.some(h => h.abandoned);
+            const done = !abandoned && hits.some(h => !h.abandoned);
+            const late = done && hits.some(h => !h.abandoned && h.overdue);
+            return {
+              execute_date: ds,
+              is_archived: done,
+              abandoned,
+              overdue: late,
+              expired: !done && !abandoned && ds < td,
+              rdone: '',
+            };
+          }
+          // 周期：保持原口径（与主任务一致）
+          const is_archived = hist.some(h => h.is_archived && (h.execute_date === ds || h.real_done === ds));
           const rec = hist.find(h => h.is_archived && h.overdue && h.execute_date === ds && h.real_done && h.real_done !== ds);
           return {
             execute_date: ds,
             is_archived,
-            overdue: isRange
-              ? hist.some(h => h.is_archived && h.overdue && h.real_done === ds)
-              : hist.some(h => h.overdue && (h.execute_date === ds || h.real_done === ds)),
-            expired: isRange
-              ? hist.some(h => h.is_archived && h.overdue && h.execute_date === ds && h.real_done && h.real_done !== ds)
-              : !!(dmode === 'extend' && !is_archived && ds < td),
+            abandoned: false,
+            overdue: hist.some(h => h.overdue && (h.execute_date === ds || h.real_done === ds)),
+            expired: !!(dmode === 'extend' && !is_archived && ds < td),
             rdone: rec ? rec.real_done : '',
           };
         });
@@ -13939,34 +13956,37 @@ body.mask-habit-edit .fab { display: none; }
         const dmode = (this.form && this.form.cycle_delay_mode) || t.cycle_delay_mode
           || this.$store.defaultCycleDelayMode(t.cycle && t.cycle.type, t.cycle_end_mode);
         const td = U.todayStr();
-        // 完成判定同时匹配 execute_date 与原发生日（保持与 annotateCycleDates 一致）：
-        // 延期补卡记录记在原发生日 dt，故网格该日显示为已打卡；real_done 仅用于锚点重算。
-        // 显示口径：延期完成（overdue）条目展示「真实完成日」——独立固定/卡住重算漏卡后拖到 real_done 才完成，
-        // 该格显示 real_done（如 8.8延期完成 / 7.10延期完成），而非原发生日；与归档仓库归属口径一致。
+        // 一天一格，每格只反映「本日自己的打卡」[20261213.5]：
+        //   · 完成判定只认「记录在本日」的那条（execute_date），真实完成日（real_done）不占用当天格子；
+        //   · 某日漏做、第二天补上 → 只把漏做的那天标「延期完成」，绝不把今天也标成已完成
+        //     （否则「今天还没打卡却显示延期完成」）。real_done 仅用于归档库归属日与浮动锚点。
         const isRange = !!(t.date_mode === 'range' && t.date_start);
         return dates.map(ds => {
+          if (isRange) {
+            // 区间：固定日历日，一天一格，只认本日记录
+            const hits = hist.filter(h => h && h.execute_date === ds && h.is_archived);
+            const abandoned = hits.some(h => h.abandoned);
+            const done = !abandoned && hits.some(h => !h.abandoned);
+            const late = done && hits.some(h => !h.abandoned && h.overdue);
+            return {
+              date: ds,
+              done,
+              abandoned,
+              overdue: late,                            // 补做过的那天：✅ 延期完成
+              expired: !done && !abandoned && ds < td,   // 过去且始终没打卡：已过期
+              rdone: '',
+            };
+          }
+          // 周期：保持原口径（完成日同时是下一轮起点，real_done 命中即视为该格已完成）
           const isDone = hist.some(h => h.is_archived && (h.execute_date === ds || h.real_done === ds));
-          const rec = hist.find(h => h.is_archived && h.overdue && !h.abandoned && h.execute_date === ds && h.real_done && h.real_done !== ds);
-          // 区间任务：漏卡日后延期补上 → 原日期（21）标「已过期」，完成记在真实完成日（22 标「延期完成」）。
-          // 周期任务维持原口径（完成判定同时匹配 execute_date 与 real_done）。
-          // 放弃的日期：该日标「已放弃」（不再算已过期，也不再算完成）。
-          const abandoned = isRange
-            ? hist.some(h => h.is_archived && h.abandoned && h.execute_date === ds)
-            : false;
-          const done = isRange
-            ? (!abandoned && hist.some(h => h.is_archived && !h.abandoned && ((h.real_done === ds) || (h.execute_date === ds && !h.overdue))))
-            : isDone;
+          const rec = hist.find(h => h.is_archived && h.overdue && h.execute_date === ds && h.real_done && h.real_done !== ds);
           return {
             date: ds,
-            done,
-            abandoned,
-            overdue: isRange
-              ? (!abandoned && hist.some(h => h.is_archived && !h.abandoned && h.overdue && h.real_done === ds))
-              : hist.some(h => h.overdue && (h.execute_date === ds || h.real_done === ds)),
-            expired: isRange
-              ? (!abandoned && hist.some(h => h.is_archived && !h.abandoned && h.overdue && h.execute_date === ds && h.real_done && h.real_done !== ds))
-              : !!(dmode === 'extend' && !isDone && ds < td),
-            rdone: (!isRange && rec) ? rec.real_done : '',
+            done: isDone,
+            abandoned: false,
+            overdue: hist.some(h => h.overdue && (h.execute_date === ds || h.real_done === ds)),
+            expired: !!(dmode === 'extend' && !isDone && ds < td),
+            rdone: rec ? rec.real_done : '',
           };
         });
       },
