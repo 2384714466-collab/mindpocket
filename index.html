@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <title>MindPocket</title>
   <!-- 发版标识：每次更新 index.html 后 +1（版本自检脚本据此发现新版本并自动强刷，见文件末尾 versionGuard） -->
-  <meta name="mp-version" content="20261213.1" />
+  <meta name="mp-version" content="20261213.4" />
   <meta name="theme-color" content="#5b6cff" />
   <link rel="manifest" href="./manifest.webmanifest" />
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Ctext y='52' font-size='52'%3E%F0%9F%93%8B%3C/text%3E%3C/svg%3E" />
@@ -171,6 +171,8 @@ body {
 .row-sub.bad { color: var(--no); }
 /* 今日页：逾期任务「延期未完成」标记（含周期未完成的过期单次出现） */
 .row-overdue { background: #fff3e3; color: #e8862b; font-weight: 600; padding: 1px 7px; border-radius: var(--radius-sm); }
+/* 区间任务「延期条目」：昨天漏做、顺延到今天单独成行的那一条（与当天条目分开，不合并） */
+.tag.delayed-entry { background: #fff3e3; color: #c77800; font-weight: 600; }
 /* 过期任务延期弹窗 */
 .extend-opt { display: block; width: 100%; text-align: left; background: #f7f8fc; border: 1px solid var(--line); color: var(--text); font-size: 15px; font-weight: 600; padding: 14px 14px; border-radius: var(--radius-md); margin-bottom: 10px; }
 .extend-opt-label { margin-bottom: 8px; }
@@ -799,6 +801,10 @@ h4 { font-size: 14px; margin: 8px 0 5px; }
 .cycle-chip.expired { background: #f2f2f4; color: #b3b3ba; text-decoration: line-through; text-decoration-color: #d3d3d8; }
 .cycle-chip.expired:active { background: #ececef; }
 .chip-expired { display: inline-block; margin-left: 4px; background: #eeeff1; color: #9a9aa2; font-weight: 600; padding: 0 5px; border-radius: var(--radius-sm); font-size: 11px; vertical-align: 1px; }
+/* 区间任务：某天的延期条目被右滑放弃 → 执行历史该日显示「已放弃」（区别于已过期/延期完成） */
+.chip-abandoned { display: inline-block; margin-left: 4px; background: #fdecec; color: #d64545; font-weight: 600; padding: 0 5px; border-radius: var(--radius-sm); font-size: 11px; vertical-align: 1px; }
+/* 已放弃的日期整格降饱和，与已过期的灰置区分（红字仍可读） */
+.cycle-chip.abandoned { opacity: .75; }
 .undo-pop { position: absolute; top: 100%; left: 0; margin-top: 4px; z-index: var(--z-popover); background: #fff; border: 1px solid var(--line); border-radius: var(--radius-sm); box-shadow: var(--shadow); padding: 4px; white-space: nowrap; }
 .undo-pop button { background: #fff; border: none; color: var(--no); font-size: 12px; padding: 6px 10px; border-radius: var(--radius-sm); width: 100%; text-align: left; }
 .undo-pop button:active { background: #fbeaea; }
@@ -1001,6 +1007,7 @@ h4 { font-size: 14px; margin: 8px 0 5px; }
 .qts-mask { align-items: center; justify-content: center; padding: 24px; background: rgba(20,24,40,.45); }
 .qts-sheet { width: 100%; max-width: 320px; margin: auto; background: #fff; border-radius: 18px; padding: 16px; box-shadow: 0 14px 44px rgba(20,24,40,.32); display: flex; flex-direction: column; gap: 8px; }
 .qts-title { font-size: 14px; font-weight: 700; color: var(--text); text-align: center; margin-bottom: 2px; }
+.qts-delayed-tip { font-size: 12px; line-height: 1.55; color: var(--sub); text-align: center; margin: 0 2px 4px; }
 .qts-btns { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
 .qts-btns.four { grid-template-columns: repeat(4, 1fr); }
 .qts-btns.four .qts-btn { font-size: 12px; padding: 9px 0; }
@@ -3433,7 +3440,13 @@ body.mask-habit-edit .fab { display: none; }
   // 否则今日 tab 会按固定序列把完成日再当作一条未完成的待办投射出来，与执行历史（浮动未来段从锚点+N 起）不一致
   function cycleArchivedToday(t, date) {
     if (!t) return false;
-    return (t.cycle_history || []).some(h => h.is_archived && (h.execute_date === date || h.real_done === date));
+    const hist = t.cycle_history || [];
+    // 自定义区间：一天一格，只认「记录在该日」的那条 ——
+    // 否则「补昨天」的记录 real_done=今天 会把今天也算完成，今天的条目被昨天的延期条目吞掉（合并）。
+    if (t.date_mode === 'range' && t.date_start) {
+      return hist.some(h => h.is_archived && h.execute_date === date);
+    }
+    return hist.some(h => h.is_archived && (h.execute_date === date || h.real_done === date));
   }
 
   // 枚举周期任务在 [start, end] 内的全部命中日期（用于「执行历史」全量展示）
@@ -5444,6 +5457,62 @@ body.mask-habit-edit .fab { display: none; }
   function mkSubProxy(s, t) {
     return Object.assign({}, s, { _parentId: t._id, _isSub: true, parentTitle: t.title || '' });
   }
+  /* —— 区间任务「延期条目」 ——
+   * 区间任务按天各算一条：过去未完成（也未放弃）的日期就是延期条目。
+   * 这些条目顺延到「今天」的今日待办里单独成行（带原任务标签），
+   * 不与当天自己的那条区间条目合并 —— 一条是补昨天的，一条是做今天的，互不吞并。
+   * 只滚到真实今天：浏览昨天/明天不制造延期条目。 */
+  function rangePendingDates(t, limit) {
+    if (!t || t.cycle || t.is_archived || t.is_template || isCollectionTask(t)) return [];
+    if (!(t.date_mode === 'range' && t.date_start)) return [];
+    const today = todayStr();
+    // 已结束的区间：只看到结束日；进行中的区间：看到昨天（今天那条是「当天」条目，不算延期）
+    const end = (t.date_end && t.date_end < today) ? t.date_end : addDays(today, -1);
+    if (!end || end < t.date_start) return [];
+    const resolved = {};
+    (t.cycle_history || []).forEach(h => {
+      if (h && h.is_archived && h.execute_date) resolved[h.execute_date] = true;  // 完成 / 已放弃都算已处理
+    });
+    const out = [];
+    let cur = t.date_start, n = 0;
+    while (cur <= end && n < 4000) {
+      if (!resolved[cur]) out.push(cur);
+      cur = addDays(cur, 1); n++;
+    }
+    // 旧账过多时只保留最近 N 条：今日列表以「最近需要补的」为优先，避免几十行历史占满首屏
+    const cap = limit == null ? 30 : limit;
+    return out.length > cap ? out.slice(-cap) : out;
+  }
+  function getTodayDelayedTasks(date) {
+    const d = date || todayStr();
+    if (d !== todayStr()) return [];     // 延期条目只顺延到「今天」
+    const out = [];
+    (state.tasks || []).forEach(t => {
+      rangePendingDates(t).forEach(ds => {
+        // 浅拷贝出独立行：_delayedDate 标记本条属于哪一天的延期，_id 仍是母本（点击/编辑走母本）
+        out.push(Object.assign({}, t, { _delayedDate: ds, _delayedFrom: t._id }));
+      });
+    });
+    return out;
+  }
+  // 放弃某一天的延期条目：执行历史该日显示「已放弃」，不再作为延期条目出现；不影响区间其它日期
+  function abandonRangeOccurrence(id, date) {
+    const t = findTask(id);
+    if (!t || !date) return;
+    if (!(t.date_mode === 'range' && t.date_start)) return;
+    const hist = t.cycle_history || (t.cycle_history = []);
+    const hit = hist.find(h => h && h.execute_date === date);
+    if (hit) {
+      hit.abandoned = true; hit.is_archived = true;
+      hit.overdue = date < todayStr(); hit.real_done = '';
+    } else {
+      hist.push({ execute_date: date, is_archived: true, overdue: date < todayStr(), real_done: '', abandoned: true });
+    }
+    // 逐日条目接管延期：不再给整段区间挂「逾期未完成」，避免同一条任务两个延期口径
+    if (t.overdueUnfinished) t.overdueUnfinished = false;
+    touch(t);
+    persist();
+  }
   // 今日待办中的子任务副本：与 getTodayTasks 同口径（单点命中 / 区间含该日 / 周期命中且当日未归档 / 逾期滞留）
   // date 为空时等同今日；传入具体日期即「按日查看」该日子任务副本
   // 今日可见子任务副本：与 getTodayTasks 同口径按 (查询日, today, revision) 记忆化
@@ -5648,6 +5717,13 @@ body.mask-habit-edit .fab { display: none; }
           return;
         }
         if (!obj.overdueUnfinished) { obj.overdueUnfinished = true; changed = true; }
+        // 区间任务：每一天已有结论（完成 / 放弃）则整段不再算逾期，也不再拉长结束日 ——
+        // 延期由「逐日条目」表达，整段红标会与逐日口径打架（放弃一天后又被标逾期/区间被拽回今天）。
+        if (obj.date_mode === 'range' && obj.date_start && obj.date_end
+            && copyDoneForWindow(obj, obj.date_start, obj.date_end)) {
+          if (obj.overdueUnfinished) { obj.overdueUnfinished = false; changed = true; }
+          return;
+        }
         // 顺延目标 = 「今天」而非「本周一（周/月看板可见窗口起点）」：
         //  · 原实现把过期任务拽回过去的窗口起点——周一创建、安排到周二的指定周任务，周三打开会被拽回周一，
         //    恰逢创建日/原排期在周一（如 7-01）时看起来像「时间被重置成创建日」，用户安排/延期后的日期基准完全丢失；
@@ -6946,28 +7022,58 @@ body.mask-habit-edit .fab { display: none; }
     persist();
   }
   // 项目归档：kind='done'（已完成）/ 'abandon'（已放弃）
-  //   · 已完成：只发 45 基础完结积分，卡片显示「已完成」
+  //   · 已完成：项目下未完成的子任务自动置「已完成」（卡片徽标 / 灰置 / 进度拉满），发 45 基础完结积分
   //     不再按项目专注时长加成 —— 专注时长对应的积分已在子任务层（project_sub）逐笔结算过，
   //     项目完结再按分钟加成会与子任务重复计入（同一段专注被计两次）
-  //   · 已放弃：不发任何积分（不伪造完成奖励，也不倒扣），卡片显示「已放弃」
-  //   两类都只改状态，数据全部保留，可右滑 / 重开撤销。
+  //   · 已放弃：不发任何积分（不伪造完成奖励，也不倒扣），子任务完成情况保持原样，卡片显示「已放弃」
   //
-  // 「已完成」不再代用户勾选子任务（[20261212.9]）：
-  //   项目完结是项目的终结，不等于每个子任务都做完；历史任务表里原本未勾选的记录必须保持原样，
-  //   否则回看昨天/前天会凭空多出一片「已完成」。归档只标记项目结束，并把归档当日作为「结束日期」——
-  //   任务表在结束日期之后的日期不再展示该项目下的子任务（自动消失），
-  //   结束日期当天及更早的实例（含未勾选项、耗时、填报留痕）一律不动。
+  // 子任务「自动完成」与任务表「历史记录」解耦（[20261213.4]）：
+  //   项目完结只改变子任务的完成状态（项目页显示已完成），**不代用户勾选任务表**。
+  //   任务表的勾选只来自用户在任务表里的操作：完成 / 归档只补「未勾选」打卡项，
+  //   原有记录（勾选 / 耗时 / 填报）逐条保持原样，原本没勾的仍然没勾；
+  //   归档当日之后不再展示这些子任务（结束日期 = 归档当日）。
   function archiveProject(pid, kind) {
     const k = (kind === 'abandon') ? 'abandon' : 'done';
     const proj = state.projects.find(p => p.pid === pid);
     const projName = proj ? (proj.name || '未命名') : '';
-    updateProject(pid, {
-      status: 'archive', arch_kind: k, archived_at: todayStr(), archived_ms: Date.now(),
-      arch_sub_snapshot: [],   // 不再快照子任务完成态（新口径根本不改它），同时清掉旧版遗留快照
-    });
-    if (k === 'abandon') return;
-    // 已完成：结束日期 = 归档当日（archived_at）。任务表展示截止逻辑见 projBoardCutMap，
-    // 由 getTaskBoardInstances / ensureTaskBoardInstances 统一守卫，不在这里改子任务与历史实例。
+    let snapshot = [];
+    if (k === 'done') {
+      // 先定归档时刻，子任务 done_at 与之对齐（记录「随项目完结而完成」的时间）
+      const archMs = Date.now();
+      updateProject(pid, { status: 'archive', arch_kind: k, archived_at: todayStr(), archived_ms: archMs, arch_sub_snapshot: [] });
+      state.project_subs.forEach(s => {
+        if (!s || s.pid !== pid || s.deleted_at || s.is_archived) return;
+        // 归档前就已完成：不需要改完成数据，只同步移除今日待办的提醒副本
+        if (isSubComplete(s) || s.status === SUB_STATUS_DONE) {
+          touch(s);
+          syncRemindCopy(s.sid);   // 母本已完成 → 今日待办的「是否提醒」副本随之移除
+          return;
+        }
+        // 未完成：拍快照 → 置完成（状态/完成时刻/进度拉满），只补排期区间，不补任务表
+        snapshot.push({
+          sid: s.sid,
+          sub_done: !!s.sub_done,
+          done_at: s.done_at || null,
+          status: s.status || '进行中',
+          finished: Number(s.finished) || 0,
+          doneUndone: !!s.doneUndone,
+          auto_done_fill: !!s.auto_done_fill,
+        });
+        if (s.enableTotal && Number(s.total) > 0) s.finished = Number(s.total);
+        s.sub_done = true;
+        s.done_at = archMs;
+        s.doneUndone = false;
+        s.status = SUB_STATUS_DONE;
+        fillSubSpanOnDone(s);    // 仅补 sub_start/sub_end 区间，不触碰 taskBoard 实例
+        touch(s);
+        syncRemindCopy(s.sid);   // 母本已完成 → 今日待办的「是否提醒」副本随之移除
+      });
+      updateProject(pid, { arch_sub_snapshot: snapshot });
+      persist();
+    } else {
+      updateProject(pid, { status: 'archive', arch_kind: k, archived_at: todayStr(), archived_ms: Date.now(), arch_sub_snapshot: [] });
+      return;   // 已放弃：不加积分、不动子任务完成情况
+    }
     // 完结积分只发基础分：项目专注时长的积分已在子任务层结算，此处不再按分钟重复加成
     const basePts = 45;
     addPoints(basePts, 'project_finish', '项目「' + projName + '」完结', pid);
@@ -6976,8 +7082,8 @@ body.mask-habit-edit .fab { display: none; }
     // 积分联动：重开项目，收回完结积分（已放弃的项目没有该笔积分，reversePoints 幂等跳过）
     reversePoints(pid, 'project_finish');
     const proj = state.projects.find(p => p.pid === pid);
-    // 旧版数据兼容：旧版归档「已完成」会把子任务代勾完成并留下快照。
-    // 新口径归档不改子任务（快照恒为空），这里只兜底还原旧数据残留的快照。
+    // 归档「已完成」自动置完成的子任务：按快照还原完成态 / 进度 / 状态（归档前就完成的保持完成）。
+    // 任务表实例不做任何改动：归档期间没代勾，撤销后也不凭空补勾。
     if (proj && Array.isArray(proj.arch_sub_snapshot) && proj.arch_sub_snapshot.length) {
       proj.arch_sub_snapshot.forEach(sn => {
         const s = state.project_subs.find(x => x.sid === sn.sid && !x.deleted_at && !x.is_archived);
@@ -6988,9 +7094,8 @@ body.mask-habit-edit .fab { display: none; }
         s.finished = Number(sn.finished) || 0;
         s.doneUndone = !!sn.doneUndone;
         s.auto_done_fill = !!sn.auto_done_fill;
-        purgeDoneReplayInstances(s.sid);
-        linkSubRemindArchive(s.sid, false);
         touch(s);
+        syncRemindCopy(s.sid);   // 子任务回到未完成 → 按「是否提醒」设置重建今日副本
       });
       proj.arch_sub_snapshot = [];
     }
@@ -7148,14 +7253,14 @@ body.mask-habit-edit .fab { display: none; }
     tb.instances = tb.instances.filter(it => !(it && it.sid === sid && it.doneReplay));
     return tb.instances.length !== before;
   }
-  // 完成 / 「已全部完成」归档时，把整段排期一次性落成「已完成」记录：
+  // 完成 / 「已全部完成」归档时，把整段排期补齐为「打卡项」（[20261213.4] 不再代勾）：
   //   此前只按「打开哪一天补哪一天」懒生成，用户从开始日翻到结束日时，没打开过的日期就是空白，
   //   尤其是结束当天 —— 那条记录要么压根没生成，要么是完成前留下的未勾选项。
   // 现在：区间 [sub_start, min(sub_end, 今天)] 内
-  //   · 缺实例 → 补一条已完成回放；
-  //   · 已有「空实例」（未勾选、无计时、无手动填报）→ 直接置为已完成回放；
-  //   · 有真实留痕（已勾选 / 有耗时 / 有手动填报）→ 原样保留，不覆盖用户记录。
-  // 未来日期不补，避免「今天之后每天都是已完成」。
+  //   · 缺实例 → 补一条**未勾选**实例（记录可见但不勾）；
+  //   · 已有实例（未勾 / 已勾 / 有耗时 / 有填报）一律不动。
+  // 任务表的勾选只由用户在任务表里的操作产生 —— 子任务完成、项目归档都不代勾。
+  // 未来日期不补。
   function fillTaskBoardSpanOnDone(s) {
     if (!s || s.deleted_at || !s.inTaskBoard) return 0;
     if (s.arch_kind === 'abandon') return 0;
@@ -7163,26 +7268,20 @@ body.mask-habit-edit .fab { display: none; }
     const end = (s.sub_end && s.sub_end < todayStr()) ? s.sub_end : todayStr();
     let d = s.sub_start || '';
     if (!d || d > end) return 0;
-    const map = {};
-    (tb.instances || []).forEach(it => { if (it && it.sid === s.sid) map[it.date] = it; });
-    const doneAt = s.done_at || s.archived_ms || Date.now();
+    const have = {};
+    (tb.instances || []).forEach(it => { if (it && it.sid === s.sid) have[it.date] = true; });
     let n = 0, guard = 0;
     while (d <= end && guard++ < 800) {
-      const it = map[d];
-      if (!it) {
+      if (!have[d]) {
         tb.instances.push({
           iid: uid('tbi'), sid: s.sid, pid: s.pid, date: d,
           title: s.title || '',
-          done: true, doneAt: doneAt,
+          done: false, doneAt: null,
           durationSec: 0, manualMin: null,
           timing: false, timerStart: null,
           createdAt: Date.now(),
           autoRemind: false,
-          doneReplay: true,
         });
-        n++;
-      } else if (!it.done && !it.timing && !(Number(it.durationSec) > 0) && it.manualMin == null) {
-        it.done = true; it.doneAt = doneAt; it.doneReplay = true;
         n++;
       }
       d = addDays(d, 1);
@@ -7274,8 +7373,8 @@ body.mask-habit-edit .fab { display: none; }
   }
   // —— 任务表：子任务每日打卡实例 ——
   // 生成某日实例（幂等）：对「进入任务表 + 未软删」的母本子任务，在 (sid, date) 维度去重生成实例。
-  // 未完成 → 生成未勾选打卡项；已完成/已归档（非「已放弃」）→ 为过去的日期回放一条「已完成」记录，
-  // 保证完成后再回看排期区间时，任务表里能看到这段时间的完成情况（今天及未来不回放）。
+  // 一律生成未勾选打卡项：任务表的勾选只由用户在任务表里的操作产生，
+  // 子任务完成 / 项目归档都不代勾（[20261213.4]）。
   // 日期范围：只在 [sub_start, sub_end] 区间内生成，两端各自缺省即该侧无限制
   //   —— 只填开始 = 从开始日起每天生成；只填结束 = 到结束日为止；都不填 = 每天都进（等同无范围）。
   // 例外：「是否提醒 → 完成后自动进入任务表」（remindBoardAuto）的联动子任务放宽为不要求目标计划；
@@ -7301,31 +7400,11 @@ body.mask-habit-edit .fab { display: none; }
         if (s.sub_end && date > s.sub_end) return;              // 晚于结束日不生成
       }
       if (have[s.sid + '|' + date]) return;                   // 当日已生成则跳过
-      // 已完成 / 已归档的母本：不再按日排期，但历史日期要能回看「这段区间里的完成记录」。
-      // 此前这里直接 return（完成即停生成），用户完成后再翻回排期区间，任务表一条记录都没有 ——
-      // 看起来就像「勾了进入任务表却没生效」。现在只为过去的日子补一条「已完成」回放记录：
-      //   · 未来不回放：还没到的排期日不预生成，避免「今天之后每天都是已完成」；
-      //     但「今天」要回放 —— 完成当天就是区间最后一天时，任务表当天也必须有这条完成记录，
-      //     否则从开始日一路看过来，恰好结束那天是空的（用户反馈的缺记录问题）。
-      //   · 实例带 doneReplay 标记：用户在任务表上任何操作（勾选 / 计时 / 填报）都会把它转成真实实例，
-      //     撤销完成时只清理仍带标记的，改过的不动。
-      if (isSubComplete(s) || s.is_archived) {
-        // 「已放弃」归档不算完成：不伪造已完成记录（放弃的任务在任务表里保持真实未完成态）
-        if (s.arch_kind === 'abandon') return;
-        if (date > todayStr()) return;
-        tb.instances.push({
-          iid: uid('tbi'), sid: s.sid, pid: s.pid, date: date,
-          title: s.title || '',
-          done: true, doneAt: s.done_at || s.archived_ms || Date.now(),
-          durationSec: 0, manualMin: null,
-          timing: false, timerStart: null,
-          createdAt: Date.now(),
-          autoRemind: false,
-          doneReplay: true,
-        });
-        added++;
-        return;
-      }
+      // 已归档「已放弃」的子任务：不伪造打卡项（保持真实未完成态，历史实例已在则照常展示）
+      if (s.is_archived && s.arch_kind === 'abandon') return;
+      // [20261213.4] 已完成 / 已归档的母本同样只补「未勾选」打卡项：
+      //   此前这里会回放一条「已完成」记录，导致子任务一完成、项目一归档，任务表历史凭空多出勾选。
+      //   现在勾选只由用户操作产生；补实例只为保证「完成后再回看排期区间」记录不缺失。
       tb.instances.push({
         iid: uid('tbi'), sid: s.sid, pid: s.pid, date: date,
         title: s.title || '',
@@ -7427,8 +7506,8 @@ body.mask-habit-edit .fab { display: none; }
   // 默认（页面展示）：
   //   1) 日期范围收敛（对任意日期生效）：只在 [sub_start, sub_end] 内显示，两端缺省即该侧无限制；
   //      已打卡 / 有耗时的实例视为历史留痕，改范围也不抹掉既往记录；autoRemind（完成当日补登）豁免。
-  //   2) 母本状态收敛（只对「今天」生效）：已完成 / 已归档 / 已软删的母本，此前生成的当日实例不再出现；
-  //      撤销完成后实例自动重新出现。历史日期实例不因母本后续状态变化而消失（回看记录完整留存）。
+  //   2) 母本状态收敛（只对「今天」生效）：已软删的母本不再展示；已完成 / 已归档的母本照常展示，
+  //      但不代勾（勾选只由用户操作产生）。历史日期实例不因母本后续状态变化而消失（回看记录完整留存）。
   function getTaskBoardInstances(date, includeInactive) {
     const tb = state.taskBoard || { instances: [] };
     const isToday = !includeInactive && (date === todayStr());
@@ -7445,23 +7524,10 @@ body.mask-habit-edit .fab { display: none; }
       if (cut && date > cut) return false;
       if (isToday) {
         if (!s || s.deleted_at) return false;            // 母本已删除
-        // 完成回放（排期区间内的已完成记录）：今天也保留，且排在已完成段。
-        // 母本已完成时，回放是「这段排期确实做完了」的唯一凭据；今天完成、今天回看不能凭空消失。
-        // 今日待办（tasks / getTodaySubTasks）不看任务表实例，因此不会残留已完成项。
-        if (it.doneReplay && it.done) return true;
-        if (s.is_archived || isSubDoneLike(s)) {
-          // 母本已完成 / 已归档，但这条今天实例还停在「未勾选」——完成动作没走统一补齐时会出现
-          // （云同步导入、旧版本数据、批量改状态、外部改库）。此前直接 return false 会把整条从
-          // 今天的任务表里抹掉，看起来就是「12.05 到期，任务表里却没有这条记录」。
-          // 现在补成已完成回放：有真实留痕（勾选 / 计时 / 填报）的保留原样，只补状态不抹记录。
-          const traced = !!it.done || Number(it.durationSec) > 0 || it.manualMin != null;
-          if (!traced) {
-            it.done = true;
-            it.doneAt = it.doneAt || s.done_at || s.archived_ms || Date.now();
-            it.doneReplay = true;
-          }
-          return true;
-        }
+        // 已完成 / 已归档母本：今天的打卡项照常展示（记录不缺失），但**不代勾** ——
+        // 勾选只由用户在任务表里的操作产生。此前这里会把空实例补成「完成回放」，
+        // 导致子任务一完成 / 项目一归档，任务表里就凭空多出勾选（[20261213.4] 已移除）。
+        if (s.is_archived || isSubDoneLike(s)) return true;
       }
       if (!s) return true;                               // 历史日期且母本已不在：保留历史展示
       // 日期范围：未填即无限制；已打卡/有耗时的留痕实例与完成当日补登实例不受范围收敛
@@ -8644,31 +8710,20 @@ body.mask-habit-edit .fab { display: none; }
       // 项目子任务紧急标记：旧数据补齐
       if (s.isEmergency === undefined) { s.isEmergency = false; changed = true; }
     });
-    // 旧版「项目归档→自动勾选子任务」回迁（一次性，幂等）：
-    //   归档已完成现在只结束项目、不代勾子任务；旧版归档时写下的 arch_sub_snapshot 正是
-    //   被自动置完成的那批子任务。这里按快照还原它们的完成态/进度/状态，并收回当时补出的
-    //   完成回放实例（用户后来真实勾选/计时/填报过的实例不会被误删）。
-    //   还原后清空快照 —— 此后归档不再产生快照，重开项目也不会再动子任务。
-    state.projects.forEach(p => {
-      if (!p || p.status !== 'archive' || p.arch_kind === 'abandon') return;
-      if (!Array.isArray(p.arch_sub_snapshot) || !p.arch_sub_snapshot.length) return;
-      p.arch_sub_snapshot.forEach(sn => {
-        if (!sn || !sn.sid) return;
-        const s = state.project_subs.find(x => x && x.sid === sn.sid && !x.deleted_at && !x.is_archived);
-        if (!s) return;
-        s.sub_done = !!sn.sub_done;
-        s.done_at = sn.done_at || null;
-        s.status = sn.status || '进行中';
-        s.finished = Number(sn.finished) || 0;
-        s.doneUndone = !!sn.doneUndone;
-        s.auto_done_fill = !!sn.auto_done_fill;
-        purgeDoneReplayInstances(s.sid);
-        linkSubRemindArchive(s.sid, false);
-        touch(s);
-      });
-      p.arch_sub_snapshot = [];
-      changed = true;
-    });
+    // 任务表勾选只由用户操作产生（[20261213.4]）：
+    //   旧口径在「子任务完成 / 项目归档」时会把整段排期补成「已完成回放」，回看历史会凭空多出一片勾选。
+    //   这里把所有系统补出的 doneReplay 实例恢复为未勾选；用户真实勾选 / 计时 / 填报过的实例
+    //   不带该标记，逐条保留。幂等：清完标记后不再命中。
+    {
+      const tb = state.taskBoard;
+      if (tb && Array.isArray(tb.instances) && tb.instances.length) {
+        tb.instances.forEach(it => {
+          if (!it || !it.doneReplay) return;
+          it.done = false; it.doneAt = null; delete it.doneReplay;
+          touch(it); changed = true;
+        });
+      }
+    }
     // 项目填报留痕：旧记录补齐花费时间字段（默认 0，不影响既有完成量统计）
     state.project_records.forEach(r => {
       if (r && r.spentMin === undefined) { r.spentMin = 0; changed = true; }
@@ -9676,7 +9731,7 @@ body.mask-habit-edit .fab { display: none; }
     // 紧急任务
     isEmergency, isSubEmergency,
     remindMinutes, weekDateKey, emergencyKey, copyDateKey,
-    getTodayTasks, getInboxTasks, getArchivedTasks, getArchivedSubTasks, getTodaySubTasks, getBoardSubTasks, archiveDateOf, archiveDatesOf, archivedCountOnDate, plannedCountOnDate, buildArchBase, taskCopyVisibleOnDate, cycleArchivedToday, isOverdueTask, autoExtendOverdue, autoArchiveExpiredCycles, autoArchiveCompletedCycles, extendDeadline, setAutoExtend, specifiedWindowOf, extendSpecified, scheduleSpecifiedToDate, postponeSpecifiedWeek, scheduleTaskToDate, scheduleCollectionToDay, scheduleCollectionWeek, assignWeekByOffset, archiveTask, archiveTaskFull, undoArchive, hasOverdueCycle, ensureDayRoll, sweepTaskBoardRangeExit,
+    getTodayTasks, getInboxTasks, getArchivedTasks, getArchivedSubTasks, getTodaySubTasks, getTodayDelayedTasks, rangePendingDates, abandonRangeOccurrence, getBoardSubTasks, archiveDateOf, archiveDatesOf, archivedCountOnDate, plannedCountOnDate, buildArchBase, taskCopyVisibleOnDate, cycleArchivedToday, isOverdueTask, autoExtendOverdue, autoArchiveExpiredCycles, autoArchiveCompletedCycles, extendDeadline, setAutoExtend, specifiedWindowOf, extendSpecified, scheduleSpecifiedToDate, postponeSpecifiedWeek, scheduleTaskToDate, scheduleCollectionToDay, scheduleCollectionWeek, assignWeekByOffset, archiveTask, archiveTaskFull, undoArchive, hasOverdueCycle, ensureDayRoll, sweepTaskBoardRangeExit,
     // 模版归档永久流水（每次「完成归档一次」追加一条，重置不清）
     ledgerAdd, ledgerRemove, ledgerList,
     markCopyDone, markCopyUndone, subCopyDone, subCopyUndone, copyDoneForWindow, cycleOccurrenceDates, cycleCountDates, cycleCountEndDate, cycleScheduleDates, syncCycleAnchor, copyShouldRender, undoCycleCheckIn, toggleOccurrence, allOccurrencesDone,
@@ -13891,22 +13946,27 @@ body.mask-habit-edit .fab { display: none; }
         const isRange = !!(t.date_mode === 'range' && t.date_start);
         return dates.map(ds => {
           const isDone = hist.some(h => h.is_archived && (h.execute_date === ds || h.real_done === ds));
-          const rec = hist.find(h => h.is_archived && h.overdue && h.execute_date === ds && h.real_done && h.real_done !== ds);
+          const rec = hist.find(h => h.is_archived && h.overdue && !h.abandoned && h.execute_date === ds && h.real_done && h.real_done !== ds);
           // 区间任务：漏卡日后延期补上 → 原日期（21）标「已过期」，完成记在真实完成日（22 标「延期完成」）。
           // 周期任务维持原口径（完成判定同时匹配 execute_date 与 real_done）。
+          // 放弃的日期：该日标「已放弃」（不再算已过期，也不再算完成）。
+          const abandoned = isRange
+            ? hist.some(h => h.is_archived && h.abandoned && h.execute_date === ds)
+            : false;
           const done = isRange
-            ? hist.some(h => h.is_archived && ((h.real_done === ds) || (h.execute_date === ds && !h.overdue)))
+            ? (!abandoned && hist.some(h => h.is_archived && !h.abandoned && ((h.real_done === ds) || (h.execute_date === ds && !h.overdue))))
             : isDone;
           return {
             date: ds,
             done,
+            abandoned,
             overdue: isRange
-              ? hist.some(h => h.is_archived && h.overdue && h.real_done === ds)
+              ? (!abandoned && hist.some(h => h.is_archived && !h.abandoned && h.overdue && h.real_done === ds))
               : hist.some(h => h.overdue && (h.execute_date === ds || h.real_done === ds)),
             expired: isRange
-              ? hist.some(h => h.is_archived && h.overdue && h.execute_date === ds && h.real_done && h.real_done !== ds)
+              ? (!abandoned && hist.some(h => h.is_archived && !h.abandoned && h.overdue && h.execute_date === ds && h.real_done && h.real_done !== ds))
               : !!(dmode === 'extend' && !isDone && ds < td),
-            rdone: rec ? rec.real_done : '',
+            rdone: (!isRange && rec) ? rec.real_done : '',
           };
         });
       },
@@ -14072,6 +14132,7 @@ body.mask-habit-edit .fab { display: none; }
       confirmDel() { this.$store.deleteTask(this.taskId); this.$emit('close'); },
       // —— 执行历史：点击某日期 → 已完成则弹「撤销确认」；未完成（过期）则弹「补卡选择」；未完成（今日/未来）直接打卡 ——
       onExecDateClick(d) {
+        if (d.abandoned) return;   // 已放弃的日期只做展示（延期条目里可重新完成/放弃，历史格不误触打卡）
         if (d.done) { this.confirmDate = d.date; this.confirmDone = true; return; }
         const today = this.$store.util.todayStr();
         if (d.date < today) { this.makeupDate = d.date; }            // 过去未完成 → 补卡选择（延期完成 / 按时完成）
@@ -14129,10 +14190,10 @@ body.mask-habit-edit .fab { display: none; }
             </div>
             <div class="cycle-hist" v-if="execHistOpen">
               <span v-for="d in execHistory" :key="d.date"
-                    class="cycle-chip" :class="{done: d.done, undone: !d.done, overdue: d.overdue, expired: d.expired}"
+                    class="cycle-chip" :class="{done: d.done, undone: !d.done && !d.abandoned, abandoned: d.abandoned, overdue: d.overdue, expired: d.expired}"
                     @click="onExecDateClick(d)">
-              {{ d.done ? '✅' : '⬜' }} {{ d.rdone || d.date }}
-              <span v-if="d.expired" class="chip-expired">已过期</span><span v-else-if="d.done && d.overdue" class="chip-overdue done">延期完成</span><span v-else-if="d.overdue" class="chip-overdue">延期未完成</span>
+              {{ d.abandoned ? '🚫' : (d.done ? '✅' : '⬜') }} {{ d.rdone || d.date }}
+              <span v-if="d.abandoned" class="chip-abandoned">已放弃</span><span v-else-if="d.expired" class="chip-expired">已过期</span><span v-else-if="d.done && d.overdue" class="chip-overdue done">延期完成</span><span v-else-if="d.overdue" class="chip-overdue">延期未完成</span>
               </span>
               <span v-if="!execHistory.length" class="empty-tip">暂无生成日期</span>
             </div>
@@ -15139,7 +15200,9 @@ body.mask-habit-edit .fab { display: none; }
       // 合并区块：按 selectedDate 投射「今日待办 + 今日子任务」为单块，临时任务紧随其后（不随日期切换）
       dateTasks() { return this.$store.getTodayTasks(this.selectedDate); },
       dateSubTasks() { return this.$store.getTodaySubTasks(this.selectedDate); },
-      dateTaskCount() { return this.dateTasks.length + this.dateSubTasks.length; },
+      // 区间任务延期条目：过去漏做的那几天，顺延到今天单独成行（带原任务标签，不与当天条目合并）
+      delayedTasks() { return this.$store.getTodayDelayedTasks(this.selectedDate); },
+      dateTaskCount() { return this.dateTasks.length + this.dateSubTasks.length + this.delayedTasks.length; },
       // 紧急子任务副本：与紧急主任务同级置顶，避免被「主任务在前、子任务在后」的分区渲染压到下方
       emgSubTasks() { return this.dateSubTasks.filter(s => s.isEmergency); },
       restSubTasks() { return this.dateSubTasks.filter(s => !s.isEmergency); },
@@ -15148,8 +15211,9 @@ body.mask-habit-edit .fab { display: none; }
       mergedDateItems() {
         const d = this.selectedDate || this.today;
         const tasks = this.dateTasks.map(t => ({ type: 'task', data: t, _key: 't' + t._id }));
+        const delayed = this.delayedTasks.map(t => ({ type: 'task', data: t, _key: 'd' + t._id + '_' + t._delayedDate }));
         const subs = this.dateSubTasks.map(s => ({ type: 'sub', data: s, _key: 's' + s._id }));
-        const list = tasks.concat(subs);
+        const list = tasks.concat(delayed, subs);
         list.sort((a, b) => {
           const ea = a.data.isEmergency ? 0 : 1, eb = b.data.isEmergency ? 0 : 1;
           if (ea !== eb) return ea - eb;
@@ -15157,13 +15221,15 @@ body.mask-habit-edit .fab { display: none; }
             const ka = this.$store.emergencyKey(a.data, d), kb = this.$store.emergencyKey(b.data, d);
             if (ka !== kb) return ka < kb ? -1 : ka > kb ? 1 : 0;
           }
-          // 逾期未完成（含周期漏卡滞留）：紧随紧急置顶，避免今日看板遗漏
-          const oa = (a.data.overdueUnfinished || this.$store.cycleStuckOverdue(a.data)) ? 0 : 1;
-          const ob = (b.data.overdueUnfinished || this.$store.cycleStuckOverdue(b.data)) ? 0 : 1;
+          // 逾期未完成（含周期漏卡滞留 / 区间延期条目）：紧随紧急置顶，避免今日看板遗漏
+          const oa = (a.data.overdueUnfinished || a.data._delayedDate || this.$store.cycleStuckOverdue(a.data)) ? 0 : 1;
+          const ob = (b.data.overdueUnfinished || b.data._delayedDate || this.$store.cycleStuckOverdue(b.data)) ? 0 : 1;
           if (oa !== ob) return oa - ob;
           const ra = this.$store.remindMinutes(a.data), rb = this.$store.remindMinutes(b.data);
           if (ra !== rb) return ra - rb;
-          const ka = this.$store.copyDateKey(a.data, d), kb = this.$store.copyDateKey(b.data, d);
+          // 延期条目按「它本来属于的那一天」排序，排在当天条目之前（先补旧账）
+          const ka = a.data._delayedDate || this.$store.copyDateKey(a.data, d);
+          const kb = b.data._delayedDate || this.$store.copyDateKey(b.data, d);
           return ka < kb ? -1 : ka > kb ? 1 : 0;
         });
         return list;
@@ -15563,13 +15629,15 @@ body.mask-habit-edit .fab { display: none; }
       // 左滑 = 标记已完成（归档）；右滑 = 标记未完成（今日项→移出今日回待归档池；临时任务→转普通任务回待归档池）；长按 = 详情
       // 全局互斥锁：动画与数据同步期间禁止重复触发，防止快速连续滑动导致手势卡死
       // win（可选）：本周 / 本月区块传入所在周期窗口 { ws, we }；今日区块不传，回落 selectedDate
+      // 行身份键：延期条目与当天条目共用母本 _id，必须带上「所属日期」才能各滑各的（否则两行同时出滑动提示）
+      rk(t) { return t ? (t._id + (t._delayedDate ? '@' + t._delayedDate : '')) : ''; },
       rowDown(e, t, win) {
         // 点击紧急置顶按钮时不触发滑动/长按手势
         if (e.target.closest('.row-emg-btn')) return;
         // 获取互斥锁（失败则忽略本次手势，防止快速连续操作堆积）
         if (!this.$store.swipeLock('today_' + t._id)) return;
         this.dragWin = win || null;
-        this.dragId = t._id; this.startX = e.clientX; this.dragX = 0;
+        this.dragId = this.rk(t); this.startX = e.clientX; this.dragX = 0;
         // 跟手位移走「DOM 直写」：_swEl / _swDx 为非响应式实例字段（不触发重渲染），
         // 详见 rowMove —— 行多时每次 pointermove 全量重渲染会明显掉帧，滑动手感发涩
         this._swEl = e.currentTarget; this._swDx = 0; this.swipeDir = 0;
@@ -15578,14 +15646,14 @@ body.mask-habit-edit .fab { display: none; }
         if (this.longTimer) { clearTimeout(this.longTimer); this.longTimer = null; }
         this.longTimer = setTimeout(() => {
           // 长按触发前检查锁是否仍有效
-          if (this.dragId !== t._id) return;
+          if (this.dragId !== this.rk(t)) return;
           this.longFired = true; this.suppressClick = true; this.detailId = t._id;
           this.dragId = null; this.dragging = false; this.dragX = 0;
           this.$store.swipeUnlock('today_' + t._id);
         }, 450);
       },
       rowMove(e, t) {
-        if (this.dragId !== t._id) return;
+        if (this.dragId !== this.rk(t)) return;
         const dx = e.clientX - this.startX;
         // 跟手位移直接写到 DOM：不再改响应式 dragX，避免每次 pointermove 触发整页重渲染
         // （列表行多 / 今日页每秒 focusNow tick 叠加时，全量 patch 会掉帧 → 滑动迟钝）
@@ -15601,7 +15669,7 @@ body.mask-habit-edit .fab { display: none; }
         if (Math.abs(dx) > this.$store.SWIPE_ACTIVATE_PX && this.longTimer) { clearTimeout(this.longTimer); this.longTimer = null; this.moved = true; }
       },
       rowUp(e, t) {
-        if (this.dragId !== t._id) { this.$store.swipeUnlock('today_' + t._id); return; }
+        if (this.dragId !== this.rk(t)) { this.$store.swipeUnlock('today_' + t._id); return; }
         if (this.longTimer) { clearTimeout(this.longTimer); this.longTimer = null; }
         const dx = this._swDx;
         // 松手回弹：给一次 .18s 过渡后清空内联 transform（直写期间已关闭过渡）
@@ -15616,13 +15684,19 @@ body.mask-habit-edit .fab { display: none; }
         if (this.longFired) { this.$store.swipeUnlock('today_' + t._id); return; }
         if (this.moved) this.suppressClick = true;
         const TH = this.$store.SWIPE_TRIGGER_PX;
-        if (dx < -TH) this.markDone(t, win);          // 左滑 = 标记已完成
-        else if (dx > TH) { this.quickSheet = { kind: 'task', id: t._id }; this.$store.swipeUnlock('today_' + t._id); }  // 右滑 = 快速时间设置 / 放弃
+        if (dx < -TH) this.markDone(t, win);          // 左滑 = 标记已完成（延期条目：补的是它所属那天）
+        else if (dx > TH) {
+          // 右滑 = 快速时间设置 / 放弃；延期条目只给「放弃」（带上所属日期，放弃的是那一天）
+          this.quickSheet = { kind: 'task', id: t._id, date: t._delayedDate || '' };
+          this.$store.swipeUnlock('today_' + t._id);
+        }
         // 操作完成后释放锁（同步操作立即释放，异步操作在回调中释放）
         if (Math.abs(dx) <= TH) this.$store.swipeUnlock('today_' + t._id);
       },
       onRowClick(t) {
         if (this.suppressClick) { this.suppressClick = false; return; }
+        // 延期条目：单击直接开母本详情（不因母本有子任务而跳子任务页）
+        if (t._delayedDate) { this.detailId = t._id; return; }
         // 父任务（含子任务，今日页淡黄色底色条目）：单击进入全屏子任务页（与待归档列表保持一致）
         if (this.$hasSub(t)) { location.hash = '#/subtask/' + t._id; return; }
         // 其余（无子任务主任务 / 临时任务）：单击打开详情弹窗，维持原交互
@@ -15636,7 +15710,7 @@ body.mask-habit-edit .fab { display: none; }
       // 跟手 transform 已由 rowMove 直接写 DOM（避免每次 pointermove 全量重渲染 → 滑动掉帧发涩）；
       // 这里只按滑动方向给底色提示
       rowStyle(t) {
-        if (this.dragId !== t._id) return {};
+        if (this.dragId !== this.rk(t)) return {};
         let bg = 'transparent';
         if (this.swipeDir < 0) bg = 'rgba(46,204,113,0.15)';
         else if (this.swipeDir > 0) bg = 'rgba(231,76,60,0.15)';
@@ -15644,23 +15718,36 @@ body.mask-habit-edit .fab { display: none; }
       },
       // 滑动「完成 / 撤销」提示条方向：左滑→绿色「完成」(right)、右滑→橙色「撤销」(left)，
       // 与归档视图语义一致；仅在已开始横向拖动（moved）时显示，避免误触抖动
-      rowHintDir(id) {
+      // 参数可为任务对象（延期条目需按「母本+所属日期」区分）或行 id
+      rowHintDir(t) {
+        const id = (t && typeof t === 'object') ? this.rk(t) : String(t || '');
         if (this.dragId !== id || !this.moved) return '';
         if (this.swipeDir < 0) return 'right';
         if (this.swipeDir > 0) return 'left';
         return '';
       },
-      rowHintText(id) {
+      rowHintText(t) {
+        const obj = (t && typeof t === 'object') ? t : null;
+        const id = obj ? this.rk(obj) : String(t || '');
         if (this.dragId !== id || !this.moved) return '';
         if (this.swipeDir < 0) return '✓ 完成';
-        // 右滑：已设日期→「🗓 调整」（时间档 + 放弃）；未设日期→「放弃」（仅放弃二次确认）
-        if (this.swipeDir > 0) return this.$store.hasYMD(this.$store.findTask(id)) ? '🗓 调整' : '放弃';
+        // 右滑：延期条目→「放弃」（放弃的是它所属的那一天）；已设日期→「🗓 调整」；未设日期→「放弃」
+        if (this.swipeDir > 0) {
+          if (obj && obj._delayedDate) return '放弃';
+          return this.$store.hasYMD(this.$store.findTask(obj ? obj._id : id)) ? '🗓 调整' : '放弃';
+        }
         return '';
       },
       markDone(t, win) {
         // 状态校验：过滤无效请求（已归档/子任务副本走 SubTaskCopyCard）
         if (!t || t.is_archived || t._isSub) { this.$store.swipeUnlock('today_' + (t ? t._id : '')); return; }
         if (t.category_id === this.$store.getQuickViewCatId()) { this.$store.archiveTask(t._id); this.$store.swipeUnlock('today_' + t._id); return; }
+        // 延期条目：完成的是「它所属的那一天」——记在该日，形成「延期完成」（原日已过期 + 完成日记今天）
+        if (t._delayedDate) {
+          this.$store.markCopyDone(t._id, t._delayedDate, t._delayedDate);
+          this.$store.swipeUnlock('today_' + t._id);
+          return;
+        }
         // 副本卡片：仅标记本条完成（今日=选中日窗口，本周/本月=所在周期窗口），绝不归档母本
         const ws = (win && win.ws) || this.selectedDate, we = (win && win.we) || this.selectedDate;
         this.$store.markCopyDone(t._id, ws, we);
@@ -15669,7 +15756,8 @@ body.mask-habit-edit .fab { display: none; }
       markUndone(t, win) {
         if (!t || t._isSub) { this.$store.swipeUnlock('today_' + (t ? t._id : '')); return; }
         if (t.category_id === this.$store.getQuickViewCatId()) { this.$store.setArchived(t._id, null, false); this.$store.swipeUnlock('today_' + t._id); return; }
-        const ws = (win && win.ws) || this.selectedDate, we = (win && win.we) || this.selectedDate;
+        const ws = t._delayedDate || (win && win.ws) || this.selectedDate;
+        const we = t._delayedDate || (win && win.we) || this.selectedDate;
         this.$store.markCopyUndone(t._id, ws, we);
         this.$store.swipeUnlock('today_' + t._id);
       },
@@ -15686,6 +15774,7 @@ body.mask-habit-edit .fab { display: none; }
       onQuickSub(subId, parentId) { this.quickSheet = { kind: 'sub', id: subId, parentId }; },
       // 任务是否逾期（单点过期日 / 区间结束日已过 / 周期该次出现已过期且未打卡）→ 标记「延期未完成」
       isOverdue(t) {
+        if (t && t._delayedDate) return true;   // 区间任务的延期条目：天生就是「延期」
         // 单点 / 区间：执行日期或结束日已早于当前视图日期 → 延期未完成
         if (this.$store.isOverdueTask(t, this.selectedDate)) return true;
         // 周期：仅当「当前视图日期」对应的那一次出现已过期（早于今天）且未打卡，才标记延期未完成
@@ -15836,11 +15925,11 @@ body.mask-habit-edit .fab { display: none; }
                 <template v-for="it in g.items" :key="it._key">
                   <SubTaskCopyCard v-if="it.type==='sub'" :sub="it.data" :parent="$store.findTask(it.data._parentId)" :win-start="selectedDate" :win-end="selectedDate" :overdue="cycleOverdueUnfinished(it.data)" :show-timer="true" :timing="isFocusing(it.data._id)" @timer="onSubTimer" @archive="onSubArchive" @unarchive="onSubUnarchive" @edit="onSubEdit" @quick="onQuickSub" />
                   <div v-else class="row task-row swipeable" @click="onRowClick(it.data)" :style="rowStyle(it.data)" :class="{ 'has-sub': $hasSub(it.data) && !it.data.cycle, 'emergency-bg': it.data.isEmergency, 'is-overdue': isOverdue(it.data) || it.data.overdueUnfinished || cycleOverdueUnfinished(it.data) }" @pointerdown="rowDown($event,it.data)" @pointermove="rowMove($event,it.data)" @pointerup="rowUp($event,it.data)" @pointercancel="rowUp($event,it.data)">
-                    <div class="swipe-hint" :class="rowHintDir(it.data._id)" v-if="rowHintDir(it.data._id)">{{ rowHintText(it.data._id) }}</div>
+                    <div class="swipe-hint" :class="rowHintDir(it.data)" v-if="rowHintDir(it.data)">{{ rowHintText(it.data) }}</div>
                     <button class="row-emg-btn" :class="{on:it.data.isEmergency}" @click.stop="toggleEmergency(it.data)" :title="it.data.isEmergency ? '取消紧急置顶' : '设为紧急置顶（今日置顶，时间/周期不变）'">{{ it.data.isEmergency ? '🚨' : '🚩' }}</button>
                     <div class="row-main">
                       <div class="row-title"><span class="rt-text">{{ it.data.title }}</span><span class="rt-badges"><span v-if="it.data.isEmergency" class="tag emergency">🚨 紧急</span><MaterialBadges :item="it.data" /><span v-if="it.data.cycle" class="tag cycle">🔁</span><span v-if="it.data.is_template" class="tag tpl">📋</span><span v-if="capOn(it.data)" class="cap" :class="'cap-'+capOn(it.data).kind"><span class="cap-ico">{{ capOn(it.data).icon }}</span><span class="cap-txt">{{ capOn(it.data).text }}</span></span></span></div>
-                      <div class="row-sub">{{ it.data.desc || '无描述' }}<span v-if="it.data.overdueUnfinished || cycleOverdueUnfinished(it.data)" class="tag overdue-unfinished">⚠ 逾期未完成</span><span class="tag cat" v-for="tg in $catTagList(it.data)" :key="tg">{{ tg }}</span><span class="row-overdue" v-if="isOverdue(it.data) && !it.data.overdueUnfinished && !cycleOverdueUnfinished(it.data)">⚠ 延期未完成</span><span v-if="it.data.spentMin > 0" class="tag pomodoro">🍅 {{ it.data.spentMin }}min</span></div>
+                      <div class="row-sub">{{ it.data.desc || '无描述' }}<span v-if="it.data._delayedDate" class="tag delayed-entry">⏳ 延期 {{ it.data._delayedDate.slice(5) }}</span><span v-if="it.data.overdueUnfinished || cycleOverdueUnfinished(it.data)" class="tag overdue-unfinished">⚠ 逾期未完成</span><span class="tag cat" v-for="tg in $catTagList(it.data)" :key="tg">{{ tg }}</span><span class="row-overdue" v-if="isOverdue(it.data) && !it.data._delayedDate && !it.data.overdueUnfinished && !cycleOverdueUnfinished(it.data)">⚠ 延期未完成</span><span v-if="it.data.spentMin > 0" class="tag pomodoro">🍅 {{ it.data.spentMin }}min</span></div>
                       <div class="row-prog prog-sync" v-if="$progressSync(it.data)">📊 {{ $progressSync(it.data) }}</div>
                     </div>
                     <button v-if="canBackToWeek(it.data)" class="row-back-btn" @click.stop="backToWeek(it.data)" @pointerdown.stop @pointerup.stop @pointercancel.stop title="清除日期，退回本周计划">↩ 退回周</button>
@@ -15858,11 +15947,11 @@ body.mask-habit-edit .fab { display: none; }
           <template v-for="it in untimedItems" :key="it._key">
             <SubTaskCopyCard v-if="it.type==='sub'" :sub="it.data" :parent="$store.findTask(it.data._parentId)" :win-start="selectedDate" :win-end="selectedDate" :overdue="cycleOverdueUnfinished(it.data)" :show-timer="true" :timing="isFocusing(it.data._id)" @timer="onSubTimer" @archive="onSubArchive" @unarchive="onSubUnarchive" @edit="onSubEdit" @quick="onQuickSub" />
             <div v-else class="row task-row swipeable" @click="onRowClick(it.data)" :style="rowStyle(it.data)" :class="{ 'has-sub': $hasSub(it.data) && !it.data.cycle, 'emergency-bg': it.data.isEmergency, 'is-overdue': isOverdue(it.data) || it.data.overdueUnfinished || cycleOverdueUnfinished(it.data) }" @pointerdown="rowDown($event,it.data)" @pointermove="rowMove($event,it.data)" @pointerup="rowUp($event,it.data)" @pointercancel="rowUp($event,it.data)">
-              <div class="swipe-hint" :class="rowHintDir(it.data._id)" v-if="rowHintDir(it.data._id)">{{ rowHintText(it.data._id) }}</div>
+              <div class="swipe-hint" :class="rowHintDir(it.data)" v-if="rowHintDir(it.data)">{{ rowHintText(it.data) }}</div>
               <button class="row-emg-btn" :class="{on:it.data.isEmergency}" @click.stop="toggleEmergency(it.data)" :title="it.data.isEmergency ? '取消紧急置顶' : '设为紧急置顶（今日置顶，时间/周期不变）'">{{ it.data.isEmergency ? '🚨' : '🚩' }}</button>
               <div class="row-main">
                 <div class="row-title"><span class="rt-text">{{ it.data.title }}</span><span class="rt-badges"><span v-if="it.data.isEmergency" class="tag emergency">🚨 紧急</span><MaterialBadges :item="it.data" /><span v-if="it.data.cycle" class="tag cycle">🔁</span><span v-if="it.data.is_template" class="tag tpl">📋</span><span v-if="capOn(it.data)" class="cap" :class="'cap-'+capOn(it.data).kind"><span class="cap-ico">{{ capOn(it.data).icon }}</span><span class="cap-txt">{{ capOn(it.data).text }}</span></span></span></div>
-                <div class="row-sub">{{ it.data.desc || '无描述' }}<span v-if="it.data.overdueUnfinished || cycleOverdueUnfinished(it.data)" class="tag overdue-unfinished">⚠ 逾期未完成</span><span class="tag cat" v-for="tg in $catTagList(it.data)" :key="tg">{{ tg }}</span><span class="row-overdue" v-if="isOverdue(it.data) && !it.data.overdueUnfinished && !cycleOverdueUnfinished(it.data)">⚠ 延期未完成</span><span v-if="it.data.spentMin > 0" class="tag pomodoro">🍅 {{ it.data.spentMin }}min</span></div>
+                <div class="row-sub">{{ it.data.desc || '无描述' }}<span v-if="it.data._delayedDate" class="tag delayed-entry">⏳ 延期 {{ it.data._delayedDate.slice(5) }}</span><span v-if="it.data.overdueUnfinished || cycleOverdueUnfinished(it.data)" class="tag overdue-unfinished">⚠ 逾期未完成</span><span class="tag cat" v-for="tg in $catTagList(it.data)" :key="tg">{{ tg }}</span><span class="row-overdue" v-if="isOverdue(it.data) && !it.data._delayedDate && !it.data.overdueUnfinished && !cycleOverdueUnfinished(it.data)">⚠ 延期未完成</span><span v-if="it.data.spentMin > 0" class="tag pomodoro">🍅 {{ it.data.spentMin }}min</span></div>
                 <div class="row-prog prog-sync" v-if="$progressSync(it.data)">📊 {{ $progressSync(it.data) }}</div>
               </div>
               <button v-if="canBackToWeek(it.data)" class="row-back-btn" @click.stop="backToWeek(it.data)" @pointerdown.stop @pointerup.stop @pointercancel.stop title="清除日期，退回本周计划">↩ 退回周</button>
@@ -15886,7 +15975,7 @@ body.mask-habit-edit .fab { display: none; }
               <template v-for="it in b.shown" :key="it._key">
                 <SubTaskCopyCard v-if="it.type==='sub'" :sub="it.data" :parent="$store.findTask(it.data._parentId)" :win-start="b.win.ws" :win-end="b.win.we" :in-week="b.inWeek" :show-timer="b.inWeek" :timing="isFocusing(it.data._id)" @timer="onSubTimer" @archive="onSubArchive" @unarchive="onSubUnarchive" @edit="onSubEdit" @quick="onQuickSub" />
                 <div v-else class="row task-row swipeable" @click="onRowClick(it.data)" :style="rowStyle(it.data)" :class="{ 'has-sub': $hasSub(it.data) && !it.data.cycle, 'emergency-bg': it.data.isEmergency }" @pointerdown="rowDown($event,it.data,b.win)" @pointermove="rowMove($event,it.data)" @pointerup="rowUp($event,it.data)" @pointercancel="rowUp($event,it.data)">
-                  <div class="swipe-hint" :class="rowHintDir(it.data._id)" v-if="rowHintDir(it.data._id)">{{ rowHintText(it.data._id) }}</div>
+                  <div class="swipe-hint" :class="rowHintDir(it.data)" v-if="rowHintDir(it.data)">{{ rowHintText(it.data) }}</div>
                   <button class="row-emg-btn" :class="{on:it.data.isEmergency}" @click.stop="toggleEmergency(it.data)" :title="it.data.isEmergency ? '取消紧急置顶' : '设为紧急置顶（置顶展示，时间/周期不变）'">{{ it.data.isEmergency ? '🚨' : '🚩' }}</button>
                   <div class="row-main">
                     <div class="row-title"><span class="rt-text">{{ it.data.title }}</span><span class="rt-badges"><span v-if="it.data.isEmergency" class="tag emergency">🚨 紧急</span><MaterialBadges :item="it.data" /><span v-if="it.data.is_template" class="tag tpl">📋</span><span v-if="capWin(it.data,b.win)" class="cap" :class="'cap-'+capWin(it.data,b.win).kind"><span class="cap-ico">{{ capWin(it.data,b.win).icon }}</span><span class="cap-txt">{{ capWin(it.data,b.win).text }}</span></span></span></div>
@@ -17892,10 +17981,12 @@ body.mask-habit-edit .fab { display: none; }
     },
     data() { return { confirming: false }; },
     computed: {
+      // 延期条目（区间任务里「昨天漏做、顺延到今天」的那一行）：只允许放弃，不改时间
+      isDelayed() { return !!(this.target && this.target.date); },
       // 是否「已设置具体年月日」：只有设了明确日期（单点 / 区间）的条目才提供时间档；
       // 周期 / 指定周 / 指定月 / 无日期 一律只提供放弃。
-      hasDate() { return this.$store.hasYMD(this.task); },
-      sheetTitle() { return this.hasDate ? '⏰ 调整时间 / 放弃' : '放弃任务'; },
+      hasDate() { return !this.isDelayed && this.$store.hasYMD(this.task); },
+      sheetTitle() { return this.isDelayed ? ('⏳ 延期条目 ' + this.target.date) : (this.hasDate ? '⏰ 调整时间 / 放弃' : '放弃任务'); },
       dayBtns() { return [{ label: '今日', offset: 0 }, { label: '明天', offset: 1 }, { label: '后天', offset: 2 }, { label: '大后天', offset: 3 }]; },
       // 日档平移档：在现有日期基础上前推/后移 1~2 天（负数=提前；区间任务整体平移保持长度）
       dayShiftBtns() { return [{ label: '提前1天', offset: -1 }, { label: '提前2天', offset: -2 }, { label: '推后1天', offset: 1 }, { label: '推后2天', offset: 2 }]; },
@@ -17905,13 +17996,19 @@ body.mask-habit-edit .fab { display: none; }
     methods: {
       pick(unit, offset, relative) { this.$store.quickSetTime(this.target, unit, offset, relative); this.$emit('close'); },
       askAbandon() { this.confirming = true; },
-      doAbandon() { this.$store.abandonTask(this.target); this.confirming = false; this.$emit('close'); },
+      doAbandon() {
+        // 延期条目：只放弃「那一天」，区间其余日期与母本不受影响（执行历史该日记「已放弃」）
+        if (this.isDelayed) this.$store.abandonRangeOccurrence(this.target.id, this.target.date);
+        else this.$store.abandonTask(this.target);
+        this.confirming = false; this.$emit('close');
+      },
       cancelAbandon() { this.confirming = false; },
     },
     template: `
     <div class="modal-mask qts-mask" @click.self="confirming ? cancelAbandon() : $emit('close')">
       <div class="qts-sheet" v-if="!confirming" @click.stop>
         <div class="qts-title">{{ sheetTitle }}</div>
+        <p class="qts-delayed-tip" v-if="isDelayed">这一条是 {{ target.date }} 漏做的延期条目：可直接左滑完成（记「延期完成」），或在这里放弃这一天。</p>
         <template v-if="hasDate">
           <div class="qts-grp">日</div>
           <div class="qts-btns four">
@@ -17938,8 +18035,8 @@ body.mask-habit-edit .fab { display: none; }
       <!-- 放弃二次确认：统一居中浮层（不随底部抽屉贴底） -->
       <div class="qts-confirm-mask" v-if="confirming" @click.self="cancelAbandon">
         <div class="qts-confirm-card" @click.stop>
-          <div class="qts-confirm-title">确认放弃该任务？</div>
-          <div class="qts-confirm-text">放弃后将归档到全局库并标记「已放弃」。</div>
+          <div class="qts-confirm-title">{{ isDelayed ? '确认放弃这一天的延期条目？' : '确认放弃该任务？' }}</div>
+          <div class="qts-confirm-text">{{ isDelayed ? ('仅 ' + target.date + ' 记为「已放弃」，今天的条目与区间其它日期不受影响。') : '放弃后将归档到全局库并标记「已放弃」。' }}</div>
           <div class="qts-confirm-actions">
             <button class="btn ghost" @click="cancelAbandon">再想想</button>
             <button class="btn danger" @click="doAbandon">确认放弃</button>
